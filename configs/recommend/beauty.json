@@ -1,0 +1,18 @@
+{
+  "dataset": "beauty",
+  "data": "data/processed/beauty/leave_last3_rt2",
+  "rq_run": "runs/beauty/rqvae_k64_s37_b2048",
+  "rq_checkpoint": "best_recon.pt",
+  "rq_epoch": 484,
+  "rq_sha256": "ff287b90737cadce640169225314d0db733162a1f6937cb8c84546f29d2987fa",
+  "qwen_sha256": "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b",
+  "sizes": [64, 64, 64, 64, 22],
+  "history": 20, "realtime": 2, "seed": 37,
+  "batch": 64, "eval_batch": 128, "beam": 20, "topk": 20,
+  "warmup": 200, "clip": 1.0, "patience": 5,
+  "adamw": {"betas": [0.9, 0.95], "eps": 1e-8, "weight_decay": 0.01},
+  "cloud": {"backbone_lr": 0.0001, "sid_lr": 0.001, "precision": "bf16"},
+  "edge": {"backbone_lr": 0.001, "sid_lr": 0.001, "precision": "fp32",
+           "hidden_size": 192, "intermediate_size": 736, "num_hidden_layers": 4,
+           "num_attention_heads": 6, "num_key_value_heads": 3, "head_dim": 32}
+}

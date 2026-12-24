@@ -1,0 +1,106 @@
+"""Teacher-forced diagnostics and ranked-item metrics on the full catalog."""
+import json
+from pathlib import Path
+import numpy as np
+import torch
+
+from .datasets import read_mapping
+from .preprocess import sha256, save_json
+from .rec_model import Generator
+
+
+def load_model(run, kind, qwen, init=True):
+    cfg = read_mapping(run / "config.json")
+    if sha256(run / "sid.npy") != read_mapping(run / "sid.json")["sha256"]:
+        raise ValueError("unexpected SID table")
+    model = Generator(cfg, kind, qwen, np.load(run / "sid.npy"), pretrained=init).cuda()
+    return cfg, model
+
+
+def data(run, split, rt=False):
+    with np.load(run / (split + ".npz")) as z:
+        return tuple(torch.as_tensor(z[k], device="cuda", dtype=torch.long)
+                     for k in ("rt" if rt else "h", "y", "u"))
+
+
+def ranking(rank):
+    out = {"samples": len(rank)}
+    for k in (5, 10, 20):
+        hit = (rank > 0) & (rank <= k)
+        out[f"hr{k}"] = float(hit.mean())
+        out[f"ndcg{k}"] = float((hit / np.log2(1 + rank.clip(min=1))).mean())
+    out["mrr20"] = float(((rank > 0) / rank.clip(min=1)).mean())
+    return out
+
+
+def clean(ids, hist):
+    seen = (ids[:, :, None] == hist[:, None]).any(dim=2)
+    # Remove known items after decoding. Do not fetch replacements.
+    return ids.masked_fill(seen, 0).gather(1, seen.int().argsort(dim=1, stable=True))
+
+
+def precision(kind):
+    return torch.autocast("cuda", dtype=torch.bfloat16, enabled=kind == "cloud")
+
+
+@torch.inference_mode()
+def evaluate(model, cfg, dataset, run, name=None):
+    model.eval()
+    hist, y, users = dataset
+    results, losses, correct = [], [], []
+    with precision(model.kind):
+        for h, target in zip(hist.split(cfg["eval_batch"]), y.split(cfg["eval_batch"])):
+            nll, logits = model(h, target)
+            labels = model.codes[target]
+            losses.append(nll)
+            correct.append(torch.stack([l.argmax(-1) == labels[:, j]
+                                        for j, l in enumerate(logits)], dim=1))
+            ids = model.beam(h, cfg["beam"])
+            results.append(clean(ids, h)[:, :cfg["topk"]])
+    items = torch.cat(results).cpu().numpy()
+    target = y.cpu().numpy()
+    match = items == target[:, None]
+    rank = np.where(match.any(1), match.argmax(1) + 1, 0)
+    nll = torch.cat(losses).cpu().numpy().astype(np.float64)
+    acc = torch.cat(correct).cpu().numpy()
+    if not np.isfinite(nll).all() or (items < 0).any():
+        raise ValueError("invalid evaluation")
+    metrics = dict(**ranking(rank), loss=float(nll.mean()), nll_by_digit=nll.mean(0).tolist(),
+                   teacher_acc=acc.mean(0).tolist(), teacher_prefix=acc.cumprod(1).mean(0).tolist(),
+                   short=int((items[:, -1] == 0).sum()))
+    if name:
+        coll = np.load(run / "multiplicity.npy")[target - 1] > 1
+        metrics.update(ambiguous=ranking(rank[coll]), unique=ranking(rank[~coll]),
+                       ambiguous_fifth_acc=float(acc[coll, -1].mean()))
+        np.savez_compressed(run / f"{name}.npz", user=users.cpu().numpy(), target=target,
+                            rank=rank, items=items)
+    return metrics
+
+
+def test_pair(run, qwen, kind):
+    cfg, model = load_model(run, kind, qwen, init=False)
+    file = run / kind / "best_ndcg5.pt"
+    saved = torch.load(file, map_location="cpu", weights_only=True)
+    if saved["config"] != cfg or saved["kind"] != kind:
+        raise ValueError("wrong checkpoint")
+    model.load_state_dict(saved["model"])
+    result = {"epoch": saved["epoch"], "sha256": sha256(file), "validation": saved["val"]}
+    del saved
+    for group, rt in [("history", False), ("realtime", True)]:
+        result[group] = evaluate(model, cfg, data(run, "test", rt), run, kind + "_" + group)
+        print(kind, group, result[group], flush=True)
+    save_json(run / f"{kind}_results.json", result)
+
+
+if __name__ == "__main__":
+    import argparse
+    p = argparse.ArgumentParser()
+    p.add_argument("run", type=Path)
+    p.add_argument("--qwen", type=Path, required=True)
+    p.add_argument("--kind", choices=["edge", "cloud"], required=True)
+    args = p.parse_args()
+    torch.set_float32_matmul_precision("highest")
+    for role in ("edge", "cloud"):
+        if not (args.run / role / "done.json").exists():
+            raise RuntimeError("both models must finish before testing")
+    test_pair(args.run, args.qwen, args.kind)

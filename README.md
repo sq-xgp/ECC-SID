@@ -101,3 +101,25 @@ run=runs/beauty/rqvae_k64_s37_b2048
 python -m ecc_sid.rq_data "$run" --reuse-from runs/beauty/rqvae_s37_b2048
 python -u -m ecc_sid.rq_train "$run"
 ```
+
+## Beauty 五位 SID 独立推荐
+
+[配置](configs/recommend/beauty.json)固定 4×64 码本第 484 轮的 Best Recon、Qwen3-0.6B 权重校验值、训练及解码参数。按同一四位 SID 内的 ASIN 升序从 0 编号，消歧位有 22 个取值。第五位仅解决物品映射歧义，不改变 RQ 模型。物品 ID 为 1 到 12,101，0 仅用于补齐。SID 词表使用四段 64 和一段 22，PAD 为 278。
+
+在仓库根目录准备输入。先用 PyArrow 环境读取 Parquet，再用安装了前述 PyTorch、autoencoders 和 Transformers 的环境执行编码和训练。服务器上只读取本地模型。以下命令中的 Qwen 目录应含 config.json 和 model.safetensors。
+
+```bash
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+run=runs/beauty/recon484_d22_s37
+qwen=/path/to/local/Qwen3-0.6B
+python -m ecc_sid.rec_data prepare "$run"
+python -m ecc_sid.rec_data encode "$run"
+bash ecc_sid/rec_offline.sh "$run" "$qwen"
+python -m ecc_sid.rec_report "$run"
+```
+
+- 两个单卡进程分别使用 CLOUD_GPU 和 EDGE_GPU（默认 0、1）。可在 tmux 中运行。训练和验证期间不读取测试样本。两端训练集、每轮顺序、损失函数一致。随机打乱后在每 16 个批次内依长度分组，随机排列整批，保留尾批。只裁剪批内共同的左侧补齐位置。
+- 每件物品展开成连续 5 个 token，目标前 4 位接在历史后。只对目标 5 位的独立分类头计算等权交叉熵。云端加载全部 28 层预训练主干并全量更新，移除自然语言词表。端侧 4 层随机初始化，使用完整 FP32。学习率预热 200 步后恒定。每轮在 22,363 条验证样本上同时检查 Loss 和 NDCG@5。
+- 每侧独立保存 pre_validation.pt、last.pt、best_loss.pt、best_ndcg5.pt。连续 5 轮两个指标都未严格改善则停止。可用 `python -m ecc_sid.rec_train "$run" --qwen "$qwen" --kind cloud --resume pre_validation.pt` 恢复未完成的验证，或从 last.pt 开始下一轮。单独恢复时须等待双方都结束，再分别执行 `python -m ecc_sid.rec_eval "$run" --qwen "$qwen" --kind cloud` 和对应的 edge 命令。
+- 两个模型均早停后，以各自验证 NDCG@5 最优权重分别预测同一个末尾物品。纯历史组取最近 20 条训练期行为，实时组追加验证行为和倒数第二条行为后取最近 20 条。每个模型独立从头解码 5 位。只按静态目录屏蔽非法后继，归一化后累加对数概率。Beam 宽度和推荐长度均为 20，同分稳定排序。解码后过滤输入中已见物品，空位不补。报告指标按物品 ID 计算，teacher_acc 仅用于教师强制诊断。
+- rec_report 复核逐轮早停、检查点、逐用户排名和同四位 SID 的物品子集。配对差异区间按同一用户的指标差计算，使用均值 ± 1.96 倍标准误，仅反映用户抽样变动。原始数据、排序明细和模型文件都存放在已忽略的目录中。
