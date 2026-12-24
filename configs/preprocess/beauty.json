@@ -1,0 +1,14 @@
+{
+  "dataset": "beauty",
+  "version": "Amazon Reviews 2014 Beauty 5-Core",
+  "seed": 37,
+  "split_percent": [80, 10, 10],
+  "history_length": 20,
+  "min_history": 1,
+  "realtime_length": 2,
+  "expected": {"users": 22363, "items": 12101, "events": 198502},
+  "sha256": {
+    "reviews": "e5925ec99023f1dc9c7d3dff7ef34cfeacd40d1b981b5525e1e4ba9c8abc18fe",
+    "metadata": "c7977dc0e0ead14ac7df8c1c6de74da00e4bebfad87a0f0c5763d4c5bc9b53a0"
+  }
+}
