@@ -69,3 +69,22 @@ python -m ecc_sid.preprocess beauty --realtime-length 2
 - 共享代码放在 `ecc_sid/`，数据集配置放在 `configs/datasets/`，测试放在 `tests/`。增加数据集时无需复制项目或单独建仓库。
 - 本机路径配置只放在已忽略的 `paths.local.json`。原始数据、缓存和模型权重存放在仓库外，运行输出可写入已忽略的 `runs/<dataset_id>/<run_id>/`。
 - 实验记录使用 Git 提交号、数据集 ID 和配置标识版本。预处理不会启动模型训练。
+
+## Beauty 内容向量与 RQ-VAE
+
+从上述用户级留出目录开始，使用[码本配置](configs/rqvae/beauty.json)。运行目录必须新建，原始文本、物品划分、向量和权重均留在本机。数据准备使用 PyArrow 23.0.1。编码和训练实测使用 PyTorch 2.10.0、Transformers 4.57.6、NumPy 2.5.5 和 PyPI autoencoders 0.6.8。BERT 路径指向含分词器、配置及 model.safetensors 的本地目录，权重校验值见配置。
+
+```bash
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+run=runs/beauty/rqvae_s37_b2048
+python -m ecc_sid.rq_data "$run"
+python -m ecc_sid.rq_embed "$run" --bert /path/to/local/bert
+python -u -m ecc_sid.rq_train "$run"
+```
+
+- 物品 ID 从 1 开始，向量行号为 ID 减 1。输入仅含标题、去重品类和描述。冻结 BERT，按非补位 token 平均池化并缩放至 L2 范数 √768。
+- 在训练期出现的 11,998 个物品中，以种子 37 打乱排序后的物品 ID，前 1,200 个留作验证。仅对其余 10,798 个物品做一次逐层 K-Means 初始化和后续梯度更新。验证集只用于评估和早停。
+- 4 层各 32 个可学习码字，最近邻分配，无 EMA、死码重置和额外防碰撞位。每轮以 2,048 为训练批量，保留尾批。验证批量 1,024。
+- 在 1,200 个验证物品上监控总损失和重构 MSE，在 11,998 个训练期物品上监控完整 SID 碰撞率，即 (物品数 − 唯一 SID 数) / 物品数。三者任一严格改善即清零计数，连续 50 轮均未改善时停止，无最大轮数。
+- 每轮统计见 `history.jsonl`。独立保存 `best_loss.pt`、`best_recon.pt`、`best_collision.pt` 和 `last.pt`。同轮权重可以共用磁盘数据，每次写入使用新文件和原子替换。在相同环境和设备上可对完整轮次追加 `--resume` 续训。
+- 训练结束后重新加载三个最优权重，校验指标并另算全部 12,101 个物品的碰撞率，结果写入 `report.json`。可用 `--audit-only` 复核。此阶段不训练推荐模型。
