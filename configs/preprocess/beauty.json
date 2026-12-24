@@ -2,7 +2,7 @@
   "dataset": "beauty",
   "version": "Amazon Reviews 2014 Beauty 5-Core",
   "seed": 37,
-  "split_percent": [80, 10, 10],
+  "split_strategy": "user_leave_last",
   "history_length": 20,
   "min_history": 1,
   "realtime_length": 2,

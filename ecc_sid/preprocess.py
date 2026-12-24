@@ -11,7 +11,7 @@ from statistics import median
 from tempfile import TemporaryDirectory
 
 from .datasets import ROOT, catalog, read_mapping, resolve_files
-from .sequences import Event, day_cuts, next_items, partition, fixed_prefix, utc_day
+from .sequences import Event, final_target, leave_last, next_items, utc_day
 
 SPLITS = ("train", "validation", "test")
 
@@ -77,21 +77,16 @@ def describe(groups, total):
                 users=len(groups), items=len({e.item for e in events}))
 
 
-def describe_test(groups, rows, seen, trained, rt):
+def describe_test(rows, seen, trained, rt):
     return dict(
-        realtime_length=rt, minimum_split_events=rt + 1,
-        exactly_minimum=sum(len(seq) == rt + 1 for seq in groups.values()),
-        samples=len(rows), excluded_short=len(groups) - len(rows),
+        realtime_length=rt, samples=len(rows),
         no_train_history=sum(r["train_count"] == 0 for r in rows),
-        with_min_history=sum(r["is_main"] for r in rows),
         distinct_targets=len({r["target"] for r in rows}),
         target_never_in_train=sum(r["target"] not in seen for r in rows),
         target_never_supervised=sum(r["target"] not in trained for r in rows),
         same_day_as_latest=sum(r["same_day_as_latest"] for r in rows),
         cloud_length=lengths([r["cloud_length"] for r in rows]),
-        edge_length=lengths([r["edge_length"] for r in rows]),
-        unused_after_target=sum(max(0, len(groups[r["user_id"]]) - r["realtime_length"] - 1)
-                                for r in rows))
+        edge_length=lengths([r["edge_length"] for r in rows]))
 
 
 def prepare(cfg, root, out):
@@ -108,9 +103,11 @@ def prepare(cfg, root, out):
             raise ValueError(f"unexpected SHA-256 for {key}")
     events, items = read_reviews(files["reviews"][0], out, cfg["expected"])
     width, rt, minimum = (cfg[k] for k in ("history_length", "realtime_length", "min_history"))
-    cuts = day_cuts(events, cfg["split_percent"])
-    parts = partition(events, cuts)
-    stats = dict(cfg["expected"], cuts_utc=list(map(utc_day, cuts)),
+    if cfg["split_strategy"] != "user_leave_last":
+        raise ValueError("expected a user_leave_last config")
+    parts = leave_last(events, rt, minimum)
+    stats = dict(cfg["expected"], split_strategy=cfg["split_strategy"],
+                 validation_length=1, test_length=rt,
                  history_length=width,
                  repeated_user_item=len(events) - len({(e.user, e.item) for e in events}))
     stats.update({k: describe(p, len(events)) for k, p in zip(SPLITS, parts)})
@@ -143,9 +140,9 @@ def prepare(cfg, root, out):
         ("train_count", integer), ("cloud_history", history), ("cloud_length", integer),
         ("realtime_items", pa.list_(integer)), ("realtime_length", integer),
         ("edge_history", history), ("edge_length", integer),
-        ("same_day_as_latest", pa.bool_()), ("is_main", pa.bool_())])
-    rows = list(fixed_prefix(train, test, width, rt, minimum))
-    stats["test"].update(describe_test(test, rows, seen, trained, rt))
+        ("same_day_as_latest", pa.bool_())])
+    rows = list(final_target(train, val, test, width, rt))
+    stats["test"].update(describe_test(rows, seen, trained, rt))
     save("test", rows, schema)
 
     meta = metadata(files["metadata"][0], items)
@@ -172,10 +169,10 @@ def main():
     if args.realtime_length is not None:
         cfg["realtime_length"] = args.realtime_length
     rt = cfg["realtime_length"]
-    if type(rt) is not int or rt < 0 or not 1 <= cfg["min_history"] <= cfg["history_length"]:
+    if type(rt) is not int or not 1 <= rt <= cfg["history_length"] or not 1 <= cfg["min_history"] <= cfg["history_length"]:
         parser.error("invalid realtime length or history limits")
     root = args.root or read_mapping(ROOT / "paths.local.json")[args.dataset]
-    out = args.output or ROOT / "data" / "processed" / args.dataset / f"rt{rt}"
+    out = args.output or ROOT / "data" / "processed" / args.dataset / f"leave_last{rt + 1}_rt{rt}"
     if out.exists():
         parser.error(f"{out} exists, select a new --output")
     out.parent.mkdir(parents=True, exist_ok=True)
