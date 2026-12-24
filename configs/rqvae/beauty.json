@@ -20,8 +20,7 @@
   "autoencoders": "0.6.8",
   "rq": {
     "latent_dim": 32,
-    "num_quantizers": 4,
-    "codebook_size": 32,
+    "codebook_sizes": [64, 64, 64, 64],
     "kmeans_init": true,
     "kmeans_iters": 12,
     "assignment_strategy": "nearest",

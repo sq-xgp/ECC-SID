@@ -76,7 +76,7 @@ python -m ecc_sid.preprocess beauty --realtime-length 2
 
 ```bash
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-run=runs/beauty/rqvae_s37_b2048
+run=runs/beauty/rqvae_k64_s37_b2048
 python -m ecc_sid.rq_data "$run"
 python -m ecc_sid.rq_embed "$run" --bert /path/to/local/bert
 python -u -m ecc_sid.rq_train "$run"
@@ -84,7 +84,20 @@ python -u -m ecc_sid.rq_train "$run"
 
 - 物品 ID 从 1 开始，向量行号为 ID 减 1。输入仅含标题、去重品类和描述。冻结 BERT，按非补位 token 平均池化并缩放至 L2 范数 √768。
 - 在训练期出现的 11,998 个物品中，以种子 37 打乱排序后的物品 ID，前 1,200 个留作验证。仅对其余 10,798 个物品做一次逐层 K-Means 初始化和后续梯度更新。验证集只用于评估和早停。
-- 4 层各 32 个可学习码字，最近邻分配，无 EMA、死码重置和额外防碰撞位。每轮以 2,048 为训练批量，保留尾批。验证批量 1,024。
+- 默认 4 层各 64 个可学习码字，最近邻分配，无 EMA、死码重置和额外防碰撞位。每轮以 2,048 为训练批量，保留尾批。验证批量 1,024。
 - 在 1,200 个验证物品上监控总损失和重构 MSE，在 11,998 个训练期物品上监控完整 SID 碰撞率，即 (物品数 − 唯一 SID 数) / 物品数。三者任一严格改善即清零计数，连续 50 轮均未改善时停止，无最大轮数。
 - 每轮统计见 `history.jsonl`。独立保存 `best_loss.pt`、`best_recon.pt`、`best_collision.pt` 和 `last.pt`。同轮权重可以共用磁盘数据，每次写入使用新文件和原子替换。在相同环境和设备上可对完整轮次追加 `--resume` 续训。
 - 训练结束后重新加载三个最优权重，校验指标并另算全部 12,101 个物品的碰撞率，结果写入 `report.json`。可用 `--audit-only` 复核。此阶段不训练推荐模型。
+
+
+### 逐层设置 SID 码字数量
+
+`rq.codebook_sizes` 的列表长度决定层数，各元素是对应层的码字数量，默认 `[64, 64, 64, 64]`。向量维度由 `rq.latent_dim` 控制，保持为 32。等宽配置直接使用 PyPI 库的 RQ-VAE。混合大小（如 `[64, 64, 32, 16]`）适配了各层码表和 K-Means 初始化，仍调用库的残差量化和损失计算。保留[原始 4×32 配置](configs/rqvae/beauty_32.json)和旧 checkpoint 的加载支持。
+
+在已有完整 4×32 实验的机器上，可替代上面的数据准备与 BERT 编码步骤，复用输入、向量和物品划分。目标目录必须不存在。此命令只允许码本大小或层数变化，不载入旧权重。
+
+```bash
+run=runs/beauty/rqvae_k64_s37_b2048
+python -m ecc_sid.rq_data "$run" --reuse-from runs/beauty/rqvae_s37_b2048
+python -u -m ecc_sid.rq_train "$run"
+```

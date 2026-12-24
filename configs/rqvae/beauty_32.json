@@ -1,0 +1,41 @@
+{
+  "dataset": "beauty",
+  "preprocessed": "data/processed/beauty/leave_last3_rt2",
+  "seed": 37,
+  "items": 12101,
+  "seen_items": 11998,
+  "validation_items": 1200,
+  "bert": {
+    "weights_sha256": "68d45e234eb4a928074dfd868cead0219ab85354cc53d20e772753c6bb9169d3",
+    "fields": ["title", "categories", "description"],
+    "max_length": 80,
+    "batch_size": 128,
+    "pooling": "masked_mean_l2_sqrt_dim",
+    "dimension": 768
+  },
+  "hidden_dims": [512, 256, 128, 64],
+  "activation": "GELU",
+  "encoder_output": "LayerNorm",
+  "dropout": 0,
+  "autoencoders": "0.6.8",
+  "rq": {
+    "latent_dim": 32,
+    "num_quantizers": 4,
+    "codebook_size": 32,
+    "kmeans_init": true,
+    "kmeans_iters": 12,
+    "assignment_strategy": "nearest",
+    "sinkhorn_epsilon": 0.0,
+    "use_ema_codebook": false,
+    "dead_code_reset": false,
+    "commitment_weight": 0.25,
+    "codebook_weight": 1.0
+  },
+  "optimizer": {"lr": 0.001, "weight_decay": 0.0001, "betas": [0.9, 0.999]},
+  "batch_size": 2048,
+  "eval_batch_size": 1024,
+  "clip_grad_norm": 1.0,
+  "patience": 50,
+  "max_epochs": null,
+  "precision": "float32"
+}

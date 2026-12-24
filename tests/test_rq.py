@@ -1,10 +1,52 @@
 import unittest
+from importlib.util import find_spec
 
 from ecc_sid.rq_data import content
-from ecc_sid.rq_metrics import update_bests
+from ecc_sid.rq_metrics import catalog_stats, codebook_sizes, update_bests
 
 
 class RQTests(unittest.TestCase):
+    def test_sizes(self):
+        self.assertEqual(codebook_sizes(dict(num_quantizers=4, codebook_size=32)), [32] * 4)
+        self.assertEqual(codebook_sizes(dict(codebook_sizes=[16, 64])), [16, 64])
+        for invalid in ([], [64, 0], [True], 64):
+            with self.assertRaises(ValueError):
+                codebook_sizes(dict(codebook_sizes=invalid))
+        with self.assertRaises(ValueError):
+            codebook_sizes(dict(codebook_sizes=[64], num_quantizers=2))
+
+    @unittest.skipUnless(find_spec("numpy"), "requires numpy")
+    def test_mixed_prefix_stats(self):
+        import numpy as np
+        codes = np.array([[0, 3, 1], [1, 0, 1], [1, 0, 1], [1, 0, 2]])
+        metrics = catalog_stats(codes, [2, 4, 3])
+        self.assertEqual(metrics["unique_prefix"], [2, 2, 3])
+        self.assertEqual(metrics["collision_rate"], 0.25)
+        with self.assertRaises(ValueError):
+            catalog_stats(codes, [2, 2, 3])
+
+    @unittest.skipUnless(find_spec("torch") and find_spec("autoencoders"), "requires RQ stack")
+    def test_mixed_codebooks(self):
+        import torch
+        from ecc_sid.datasets import ROOT, read_mapping
+        from ecc_sid.rq_train import build
+        cfg = read_mapping(ROOT / "configs/rqvae/beauty.json")
+        sizes = [4, 8, 3, 5]
+        cfg["rq"]["codebook_sizes"] = sizes
+        torch.manual_seed(37)
+        torch.set_num_threads(1)
+        net = build(cfg, "cpu")
+        x = torch.randn(32, 768)
+        out = net(x)
+        out.loss.backward()
+        self.assertEqual([t.num_embeddings for t in net.codebooks], sizes)
+        self.assertTrue(all(t.weight.grad is not None for t in net.codebooks))
+        codes = out.codebook_indices
+        self.assertTrue((codes >= 0).all() and (codes < torch.tensor(sizes)).all())
+        copy = build(cfg, "cpu")
+        copy.load_state_dict(net.state_dict())
+        self.assertTrue(torch.equal(copy.eval()(x).codebook_indices, codes))
+
     def test_content(self):
         row = dict(title=None, categories=[["A", "B"], ["A", "C"]], description=" x  y ")
         self.assertEqual(content(row, ["title", "categories", "description"]), "A B C x y")

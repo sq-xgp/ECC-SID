@@ -11,10 +11,11 @@ import torch
 from torch import nn
 from autoencoders import ResidualQuantizedAutoencoderConfig, ResidualQuantizedAutoencoderModel
 from autoencoders.data.base import TensorSpec
+from autoencoders.function import kmeans_cluster_centers
 
 from .datasets import read_mapping
 from .preprocess import save_json, sha256
-from .rq_metrics import MONITORS, catalog_stats, update_bests
+from .rq_metrics import MONITORS, catalog_stats, codebook_sizes, update_bests
 
 
 def mlp(dims):
@@ -26,14 +27,39 @@ def mlp(dims):
     return nn.Sequential(*layers)
 
 
+class MixedSizeRQ(ResidualQuantizedAutoencoderModel):
+    """Use library quantization and loss with unequal gradient-trained tables."""
+    def __init__(self, sizes, **kwargs):
+        super().__init__(**kwargs)
+        if self.config.use_ema_codebook or self.config.dead_code_reset or not self.config.kmeans_init:
+            raise ValueError("mixed sizes require K-Means and gradient-only codebooks")
+        self.codebooks = nn.ModuleList(nn.Embedding(k, self.config.latent_dim) for k in sizes)
+
+    @torch.no_grad()
+    def initialize_codebooks(self, encoded):
+        residual = encoded.reshape(-1, self.config.latent_dim)
+        for i, table in enumerate(self.codebooks):
+            centers = kmeans_cluster_centers(residual, table.num_embeddings, self.config.kmeans_iters)
+            table.weight.copy_(centers)
+            dist = (residual.square().sum(-1, keepdim=True) - 2 * residual @ centers.T
+                    + centers.square().sum(-1))
+            residual = residual - centers[self.assign_codebook_indices_for_slot(dist, slot=i)]
+
+
 def build(cfg, device):
-    rq = ResidualQuantizedAutoencoderConfig(**cfg["rq"])
+    params = cfg["rq"].copy()
+    sizes = codebook_sizes(params)
+    params.pop("codebook_sizes", None)
+    params.update(num_quantizers=len(sizes), codebook_size=max(sizes))
+    rq = ResidualQuantizedAutoencoderConfig(**params)
     d = cfg["bert"]["dimension"]
     dims = [d, *cfg["hidden_dims"], rq.latent_dim]
     encoder = nn.Sequential(mlp(dims), nn.LayerNorm(rq.latent_dim))
-    return ResidualQuantizedAutoencoderModel(
-        config=rq, sample_spec=TensorSpec(shape=(d,)), encoder=encoder,
-        decoder=mlp(dims[::-1])).to(device)
+    kwargs = dict(config=rq, sample_spec=TensorSpec(shape=(d,)), encoder=encoder,
+                  decoder=mlp(dims[::-1]))
+    if len(set(sizes)) == 1:
+        return ResidualQuantizedAutoencoderModel(**kwargs).to(device)
+    return MixedSizeRQ(sizes, **kwargs).to(device)
 
 
 def load_data(run, cfg, device):
@@ -70,7 +96,7 @@ def evaluate(net, val, seen, cfg, full=None):
 
     def stats(x):
         codes = torch.cat([net(xb).codebook_indices for xb in x.split(batch)])
-        return catalog_stats(codes.cpu().numpy(), cfg["rq"]["codebook_size"])
+        return catalog_stats(codes.cpu().numpy(), codebook_sizes(cfg["rq"]))
 
     metrics.update(stats(seen))
     if full is not None:
@@ -98,6 +124,7 @@ def audit(run, cfg, data):
     full, _, val, seen = data
     last = load_checkpoint(run / "last.pt")
     report = dict(epochs=last["epoch"], stale=last["stale"], best=last["best"],
+                  codebook_sizes=codebook_sizes(cfg["rq"]),
                   checkpoints={})
     for key in MONITORS:
         file = run / f"best_{key}.pt"
@@ -144,6 +171,7 @@ def train(run, cfg, data, resume):
             net.maybe_initialize_codebooks(net.project_to_core(net.encode(x)))
         if not net.codebooks_initialized:
             raise ValueError("failed to initialize on all RQ training items")
+    print("Codebooks", [list(table.weight.shape) for table in net.codebooks], flush=True)
     print("RQ train/validation/seen", len(x), len(val), len(seen),
           "parameters", sum(p.numel() for p in net.parameters()), flush=True)
     while stale < cfg["patience"]:
