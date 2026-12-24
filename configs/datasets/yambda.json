@@ -1,0 +1,7 @@
+{
+  "name": "Yambda-50M",
+  "files": {
+    "events": "verified_multi_event.parquet",
+    "audio_vectors": "verified_embeddings.parquet"
+  }
+}

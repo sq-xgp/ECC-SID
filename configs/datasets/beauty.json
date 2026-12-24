@@ -1,0 +1,7 @@
+{
+  "name": "Amazon Beauty 5-Core",
+  "files": {
+    "reviews": "reviews_Beauty_5.json.gz",
+    "metadata": "verified_meta_Beauty.json.gz"
+  }
+}

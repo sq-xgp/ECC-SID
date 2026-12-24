@@ -1,0 +1,11 @@
+{
+  "name": "EB-NeRD Large",
+  "files": {
+    "articles": "articles_large_only.zip",
+    "article_vectors": "Ekstra_Bladet_contrastive_vector.zip",
+    "train_behaviors": "train/behaviors.parquet",
+    "train_history": "train/history.parquet",
+    "validation_behaviors": "validation/behaviors.parquet",
+    "validation_history": "validation/history.parquet"
+  }
+}

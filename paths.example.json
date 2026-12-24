@@ -1,0 +1,6 @@
+{
+  "ebnerd": "/path/to/ebnerd/raw",
+  "beauty": "/path/to/beauty/raw",
+  "yambda": "/path/to/yambda/raw",
+  "recflow": "/path/to/RecFlow"
+}
