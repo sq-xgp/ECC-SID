@@ -1,0 +1,145 @@
+"""Fixed-budget standalone wire format. All keys are dense and zero based."""
+import torch
+from torch.nn import functional as F
+
+from .rec_eval import clean
+
+# Each mode is a deployment choice negotiated before serving a request.
+MODES = {"sid": ("prefix20",), "item": ("scored18", "ordered25")}
+
+
+def layout(mode, t):
+    if mode == "prefix20":
+        return t["prefix_count"], 12, t["score_bits"]
+    if mode == "scored18":
+        return t["item_scored"], 14, t["score_bits"]
+    if mode == "ordered25":
+        return t["item_ordered"], 14, 0
+    raise ValueError(mode)
+
+
+def pack(keys, scores, mode, t):
+    k, keybits, bits = layout(mode, t)
+    if keys.size(1) != k:
+        raise ValueError("wrong number of keys")
+    if bits:
+        levels = (1 << bits) - 1
+        gap = (scores[:, :1] - scores) * (levels / t["log_gap"])
+        code = gap.round().clamp(0, levels).long()
+        keys = (keys << bits) | code
+    shifts = torch.arange(keybits + bits, device=keys.device)
+    binary = ((keys[..., None] >> shifts) & 1).flatten(1)
+    pad = t["budget_bytes"] * 8 - binary.size(1)
+    if pad < 0:
+        raise ValueError("packet exceeds the byte budget")
+    padded = F.pad(binary, (0, pad)).reshape(len(keys), -1, 8)
+    return (padded << torch.arange(8, device=keys.device)).sum(2).byte()
+
+
+def unpack(packet, mode, t):
+    k, keybits, bits = layout(mode, t)
+    if packet.dtype != torch.uint8 or packet.size(1) != t["budget_bytes"]:
+        raise ValueError("invalid packet")
+    device = packet.device
+    binary = ((packet[..., None].long() >> torch.arange(8, device=device)) & 1).flatten(1)
+    digits = binary[:, :k * (keybits + bits)].reshape(-1, k, keybits + bits)
+    values = (digits << torch.arange(keybits + bits, device=device)).sum(-1)
+    if bits:
+        levels = (1 << bits) - 1
+        return values >> bits, -(values & levels).float() * (t["log_gap"] / levels)
+    ranks = torch.arange(1, k + 1, device=device, dtype=torch.float32)
+    return values, -ranks.log()[None].expand_as(values)
+
+
+def top(flat, k):
+    ids = flat.argsort(dim=1, descending=True, stable=True)[:, :k]
+    return ids, flat.gather(1, ids)
+
+
+class BeamCache:
+    """Read a causal history once and track the visible ancestors of each branch."""
+    def __init__(self, model, hist, k):
+        self.m = model
+        self.k = k
+        x = model.tokens[hist].flatten(1)
+        z = model.prefill(x, cache=True)
+        self.hidden = z.last_hidden_state[:, -1:]
+        self.cache = z.past_key_values
+        self.mask = x.ne(model.pad)[:, None]
+        self.eye = torch.eye(k, device=x.device, dtype=torch.bool)[None].expand(len(x), -1, -1)
+        self.positions = self.mask.sum(-1).expand(-1, k)
+        self.nodes = x.new_zeros((len(x), 1))
+
+    def logits(self, d):
+        child = getattr(self.m, f"trie{d}")[self.nodes]
+        logits = self.m.heads[d](self.hidden).float().masked_fill(child < 0, -torch.inf)
+        return F.log_softmax(logits, -1), child
+
+    def advance(self, d, parent, digit, node):
+        self.nodes = node
+        self.mask = torch.cat((self.mask.gather(1, parent[..., None].expand(-1, -1, self.mask.size(2))),
+                               self.eye), dim=2)
+        out = self.m.core(inputs_embeds=self.m.embedding(digit + self.m.offsets[d]),
+                          attention_mask={"full_attention": self.mask[:, None]},
+                          position_ids=self.positions + d, past_key_values=self.cache, use_cache=True)
+        self.hidden, self.cache = out.last_hidden_state, out.past_key_values
+
+
+def send(model, history, mode, t):
+    k = layout(mode, t)[0]
+    if mode != "prefix20":
+        keys, scores = top(model.score(history), k)
+    else:
+        beam = BeamCache(model, history, k)
+        first, child = beam.logits(0)
+        a, first_score = top(first[:, 0], k)
+        beam.advance(0, torch.zeros_like(a), a, child[:, 0].gather(1, a))
+        second, _ = beam.logits(1)
+        ix, scores = top((second + first_score[..., None]).flatten(1), k)
+        keys = a.gather(1, ix // 64) * 64 + ix % 64
+    return pack(keys, scores, mode, t)
+
+
+def continue_sid(model, hist, keys, prior, alpha):
+    k = keys.size(1)
+    beam = BeamCache(model, hist, k)
+    a, b = keys // 64, keys % 64
+    first, child = beam.logits(0)
+    lp = first[:, 0].gather(1, a)
+    beam.advance(0, torch.zeros_like(a), a, child[:, 0].gather(1, a))
+    second, child = beam.logits(1)
+    lp = lp + second.gather(2, b[..., None]).squeeze(2)
+    identity = torch.arange(k, device=keys.device)[None].expand_as(b)
+    beam.advance(1, identity, b, child.gather(2, b[..., None]).squeeze(2))
+    score = (1-alpha)*lp + alpha*prior
+    for d in range(2, len(model.sizes)):
+        digit_logp, child = beam.logits(d)
+        ix, score = top((digit_logp + score[..., None]).flatten(1), k)
+        node = child.flatten(1).gather(1, ix)
+        if d + 1 == len(model.sizes):
+            return node
+        size = model.sizes[d]
+        beam.advance(d, ix // size, ix % size, node)
+    raise ValueError("empty SID suffix")
+
+
+def receive(model, hist, packet, mode, alpha, cfg):
+    keys, prior = unpack(packet, mode, cfg["transport"])
+    if mode == "prefix20":
+        ids = continue_sid(model, hist, keys, prior, alpha)
+    else:
+        z = model.last(hist)
+        item_ids = keys + 1
+        local = (model.embedding(item_ids) * z[:, None]).sum(-1).float()
+        # Subtracting a log normalizer per user is immaterial for ranking.
+        order, _ = top(alpha * prior + (1 - alpha) * local, cfg["topk"])
+        ids = item_ids.gather(1, order)
+    return clean(ids[:, :cfg["topk"]], hist)
+
+
+def standalone(model, hist, cfg):
+    if cfg["representation"] == "sid":
+        ids = model.beam(hist, cfg["beam"])
+    else:
+        ids = top(model.score(hist), cfg["topk"])[0] + 1
+    return clean(ids, hist)

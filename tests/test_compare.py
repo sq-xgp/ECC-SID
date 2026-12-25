@@ -1,0 +1,88 @@
+import tempfile
+import unittest
+from importlib.util import find_spec
+from pathlib import Path
+
+from ecc_sid.datasets import ROOT, read_mapping
+
+
+@unittest.skipUnless(find_spec("torch") and find_spec("transformers"), "requires training stack")
+class FairComparison(unittest.TestCase):
+    def setUp(self):
+        import torch
+        torch.set_num_threads(1)
+        torch.manual_seed(37)
+        self.cfg = read_mapping(ROOT / "configs/recommend/beauty_compare.json")
+
+    def test_wire(self):
+        import torch
+        from ecc_sid.compare_wire import pack, unpack, layout
+        t = self.cfg["transport"]
+        for mode in ["prefix20", "ordered25", "scored18"]:
+            count, bits, scorebits = layout(mode, t)
+            key = torch.randint(0, 2**bits, (6, count))
+            key[0, -1] = 2**bits-1
+            scores = torch.linspace(0, -16, count).expand(6, -1)
+            pkt = pack(key, scores, mode, t)
+            self.assertEqual(pkt.shape, (6, 45))
+            self.assertEqual(pkt.dtype, torch.uint8)
+            raw, s = unpack(pkt, mode, t)
+            self.assertTrue(torch.equal(key, raw))
+            if scorebits:
+                self.assertLessEqual(float((s-scores.clip(min=-12)).abs().max()), 6/63+1e-6)
+            else:
+                self.assertTrue((pkt[:, -1] == 0).all() and (pkt[:, -2] < 64).all())
+                self.assertTrue((s[:, 1:] < s[:, :-1]).all())
+
+    def test_tied_item_weights(self):
+        import torch
+        from transformers import Qwen3Config
+        from ecc_sid.rec_model import ItemModel
+        from ecc_sid.rec_train import optimizer
+        from ecc_sid.compare_wire import send, receive, unpack
+        with tempfile.TemporaryDirectory() as d:
+            Qwen3Config().save_pretrained(Path(d))
+            model = ItemModel(self.cfg, "edge", d).eval()
+        h = torch.tensor([[0, 1, 2], [0, 3, 4]])
+        y = torch.tensor([10, 6])
+        nll, logits = model(h, y)
+        self.assertEqual(logits[0].size(1), 12101)
+        ref = model.last(h) @ model.embedding.weight[1:].T
+        torch.testing.assert_close(logits[0], ref)
+        torch.testing.assert_close(nll.mean(), torch.nn.functional.cross_entropy(ref, y-1))
+        nll.mean().backward()
+        self.assertTrue(model.embedding.weight.grad[7].abs().sum() > 0)
+        self.assertEqual(float(model.embedding.weight.grad[0].abs().max()), 0)
+        opt = optimizer(model, self.cfg)
+        self.assertTrue(all(g["lr"] == 1e-3 for g in opt.param_groups))
+        for mode in ["scored18", "ordered25"]:
+            t = self.cfg["transport"]
+            pkt = send(model, h, mode, t)
+            packet_ids = unpack(pkt, mode, t)[0] + 1
+            result = receive(model, h, pkt, mode, 1., self.cfg)
+            for row, given in zip(result.tolist(), packet_ids.tolist()):
+                self.assertTrue(set(row) <= set(given) | {0})
+
+    def test_sid_branch(self):
+        import torch
+        from transformers import Qwen3Config
+        from ecc_sid.rec_model import Generator
+        from ecc_sid.compare_wire import send, receive, unpack
+        from ecc_sid.rec_eval import clean
+        with tempfile.TemporaryDirectory() as d:
+            Qwen3Config().save_pretrained(Path(d))
+            sid = [[a, b, k, k, 0] for a in range(64) for b in range(4) for k in range(3)]
+            model = Generator(self.cfg, "edge", d, sid).eval()
+        h = torch.tensor([[0, 0, 2], [0, 4, 7]])
+        t = self.cfg["transport"]
+        with torch.no_grad():
+            packet = send(model, h, "prefix20", t)
+            keys = unpack(packet, "prefix20", t)[0]
+            for alpha in (0., .5, 1.):
+                keep = receive(model, h, packet, "prefix20", alpha, self.cfg)
+                codes = model.codes[keep]
+                got = codes[:, :, 0]*64 + codes[:, :, 1]
+                self.assertTrue(((got[:, :, None] == keys[:, None]).any(-1) | (keep == 0)).all())
+                if alpha == 0.:
+                    # Same model, same history, same first two beams.
+                    self.assertTrue(torch.equal(keep, clean(model.beam(h, 20), h)))

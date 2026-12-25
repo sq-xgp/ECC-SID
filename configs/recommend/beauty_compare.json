@@ -1,0 +1,67 @@
+{
+  "dataset": "beauty",
+  "rq_run": "runs/beauty/rqvae_k64_s37_b2048",
+  "rq_checkpoint": "best_recon.pt",
+  "rq_epoch": 484,
+  "rq_sha256": "ff287b90737cadce640169225314d0db733162a1f6937cb8c84546f29d2987fa",
+  "qwen_sha256": "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b",
+  "sizes": [
+    64,
+    64,
+    64,
+    64,
+    22
+  ],
+  "history": 20,
+  "realtime": 1,
+  "seed": 37,
+  "batch": 64,
+  "eval_batch": 128,
+  "beam": 20,
+  "topk": 20,
+  "warmup": 200,
+  "clip": 1.0,
+  "patience": 5,
+  "adamw": {
+    "betas": [
+      0.9,
+      0.95
+    ],
+    "eps": 1e-08,
+    "weight_decay": 0.01
+  },
+  "cloud": {
+    "backbone_lr": 0.0001,
+    "precision": "fp32",
+    "embedding_lr": 0.001
+  },
+  "edge": {
+    "backbone_lr": 0.001,
+    "precision": "fp32",
+    "hidden_size": 192,
+    "intermediate_size": 736,
+    "num_hidden_layers": 4,
+    "num_attention_heads": 6,
+    "num_key_value_heads": 3,
+    "head_dim": 32,
+    "embedding_lr": 0.001
+  },
+  "items": 12101,
+  "source_sid": "runs/beauty/recon484_d22_s37",
+  "sid_sha256": "2a08f20368704504746e419dd9f4e452463d18c67e22bf03169b7161a93b9d6f",
+  "transport": {
+    "budget_bytes": 45,
+    "score_bits": 6,
+    "log_gap": 12.0,
+    "item_scored": 18,
+    "item_ordered": 25,
+    "prefix_count": 20,
+    "weights": [
+      0,
+      0.25,
+      0.5,
+      0.75,
+      1
+    ]
+  }
+}

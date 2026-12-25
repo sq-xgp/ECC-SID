@@ -6,11 +6,13 @@ import torch
 
 from .datasets import read_mapping
 from .preprocess import sha256, save_json
-from .rec_model import Generator
+from .rec_model import Generator, ItemModel
 
 
 def load_model(run, kind, qwen, init=True):
     cfg = read_mapping(run / "config.json")
+    if cfg.get("representation") == "item":
+        return cfg, ItemModel(cfg, kind, qwen, pretrained=init).cuda()
     if sha256(run / "sid.npy") != read_mapping(run / "sid.json")["sha256"]:
         raise ValueError("unexpected SID table")
     model = Generator(cfg, kind, qwen, np.load(run / "sid.npy"), pretrained=init).cuda()
@@ -29,6 +31,7 @@ def ranking(rank):
         hit = (rank > 0) & (rank <= k)
         out[f"hr{k}"] = float(hit.mean())
         out[f"ndcg{k}"] = float((hit / np.log2(1 + rank.clip(min=1))).mean())
+    out["mrr10"] = float((((rank > 0) & (rank <= 10)) / rank.clip(min=1)).mean())
     out["mrr20"] = float(((rank > 0) / rank.clip(min=1)).mean())
     return out
 
@@ -39,8 +42,10 @@ def clean(ids, hist):
     return ids.masked_fill(seen, 0).gather(1, seen.int().argsort(dim=1, stable=True))
 
 
-def precision(kind):
-    return torch.autocast("cuda", dtype=torch.bfloat16, enabled=kind == "cloud")
+def precision(model):
+    if model.precision not in ("bf16", "fp32"):
+        raise ValueError("expected bf16 or fp32")
+    return torch.autocast("cuda", dtype=torch.bfloat16, enabled=model.precision == "bf16")
 
 
 @torch.inference_mode()
@@ -48,14 +53,18 @@ def evaluate(model, cfg, dataset, run, name=None):
     model.eval()
     hist, y, users = dataset
     results, losses, correct = [], [], []
-    with precision(model.kind):
+    with precision(model):
         for h, target in zip(hist.split(cfg["eval_batch"]), y.split(cfg["eval_batch"])):
             nll, logits = model(h, target)
-            labels = model.codes[target]
+            is_item = isinstance(model, ItemModel)
+            labels = (target - 1)[:, None] if is_item else model.codes[target]
             losses.append(nll)
             correct.append(torch.stack([l.argmax(-1) == labels[:, j]
                                         for j, l in enumerate(logits)], dim=1))
-            ids = model.beam(h, cfg["beam"])
+            if is_item:
+                ids = logits[0].argsort(dim=1, descending=True, stable=True)[:, :cfg["topk"]] + 1
+            else:
+                ids = model.beam(h, cfg["beam"])
             results.append(clean(ids, h)[:, :cfg["topk"]])
     items = torch.cat(results).cpu().numpy()
     target = y.cpu().numpy()
@@ -69,8 +78,9 @@ def evaluate(model, cfg, dataset, run, name=None):
                    teacher_acc=acc.mean(0).tolist(), teacher_prefix=acc.cumprod(1).mean(0).tolist(),
                    short=int((items[:, -1] == 0).sum()))
     if name:
-        coll = np.load(run / "multiplicity.npy")[target - 1] > 1
-        metrics.update(ambiguous=ranking(rank[coll]), unique=ranking(rank[~coll]),
+        if not is_item:
+            coll = np.load(run / "multiplicity.npy")[target - 1] > 1
+            metrics.update(ambiguous=ranking(rank[coll]), unique=ranking(rank[~coll]),
                        ambiguous_fifth_acc=float(acc[coll, -1].mean()))
         np.savez_compressed(run / f"{name}.npz", user=users.cpu().numpy(), target=target,
                             rank=rank, items=items)

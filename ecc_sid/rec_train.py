@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from .preprocess import save_json
+from .datasets import read_mapping
 from .rec_eval import data, evaluate, load_model, precision
 
 
@@ -32,7 +33,9 @@ def optimizer(model, cfg):
     groups = {}
     for name, param in model.named_parameters():
         assert param.requires_grad
-        rate = cfg[model.kind]["backbone_lr" if name.startswith("core.") else "sid_lr"]
+        rates = cfg[model.kind]
+        rate = (rates["backbone_lr"] if name.startswith("core.")
+                else rates.get("embedding_lr", rates.get("sid_lr")))
         decay = 0.0 if param.ndim == 1 else cfg["adamw"]["weight_decay"]
         groups.setdefault((rate, decay), []).append(param)
     params = [dict(params=ps, lr=lr, peak=lr, weight_decay=wd)
@@ -66,7 +69,7 @@ def train_epoch(model, opt, cfg, train, lengths, epoch, step):
         for g in opt.param_groups:
             g["lr"] = g["peak"] * min(1.0, step / cfg["warmup"])
         opt.zero_grad(set_to_none=True)
-        with precision(model.kind):
+        with precision(model):
             loss = model(h[ids, -width:], y[ids])[0].mean()
         loss.backward()
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg["clip"], error_if_nonfinite=True)
@@ -82,9 +85,9 @@ def train_epoch(model, opt, cfg, train, lengths, epoch, step):
 def main(run, qwen, kind, resume):
     torch.set_float32_matmul_precision("highest")
     torch.backends.cudnn.allow_tf32 = False
-    torch.manual_seed(37)
+    torch.manual_seed(read_mapping(run / "config.json")["seed"])
     cfg, model = load_model(run, kind, qwen, init=not resume)
-    assert cfg["seed"] == 37 and cfg[kind]["precision"] == ("bf16" if kind == "cloud" else "fp32")
+    print("precision", model.precision, "TF32", torch.backends.cuda.matmul.allow_tf32)
     print("parameters", kind, sum(p.numel() for p in model.parameters()), flush=True)
     train = data(run, "train")
     val = data(run, "validation")

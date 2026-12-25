@@ -29,11 +29,11 @@ def make_trie(sid, sizes):
     return children
 
 
-class Generator(nn.Module):
-    def __init__(self, cfg, kind, qwen, sid, pretrained=True):
+class Backbone(nn.Module):
+    def __init__(self, cfg, kind, qwen, pretrained=True):
         super().__init__()
         self.kind = kind
-        self.sizes = cfg["sizes"]
+        self.precision = cfg[kind].get("precision", "fp32")
         c = Qwen3Config.from_pretrained(qwen, local_files_only=True)
         if kind == "edge":
             for k in ("hidden_size", "intermediate_size", "num_hidden_layers",
@@ -52,6 +52,44 @@ class Generator(nn.Module):
             weights = {k.removeprefix("model."): v for k, v in state.items()
                        if k.startswith("model.") and k != "model.embed_tokens.weight"}
             self.core.load_state_dict(weights, strict=True)
+
+    def prefill(self, tokens, cache=False):
+        n = tokens.size(1)
+        pos = torch.arange(n, device=tokens.device)
+        active = tokens.ne(self.pad)
+        mask = (pos[:, None] >= pos[None, :]) & active[:, None, :]
+        return self.core(inputs_embeds=self.embedding(tokens),
+                         attention_mask={"full_attention": mask[:, None]},
+                         position_ids=(active.long().cumsum(1) - 1).clamp_min(0),
+                         use_cache=cache)
+
+class ItemModel(Backbone):
+    """One learned vector per item. Row zero is padding and never a candidate."""
+    def __init__(self, cfg, kind, qwen, pretrained=True):
+        super().__init__(cfg, kind, qwen, pretrained)
+        self.pad = 0
+        self.embedding = nn.Embedding(cfg["items"] + 1, self.core.config.hidden_size, padding_idx=0)
+        nn.init.normal_(self.embedding.weight, std=0.02)
+        with torch.no_grad():
+            self.embedding.weight[0].zero_()
+
+    def last(self, history):
+        return self.prefill(history).last_hidden_state[:, -1]
+
+    def score(self, history):
+        return F.linear(self.last(history), self.embedding.weight[1:]).float()
+
+    def forward(self, history, target):
+        logits = self.score(history)
+        loss = F.cross_entropy(logits, target - 1, reduction="none")
+        return loss[:, None], [logits]
+
+
+class Generator(Backbone):
+    def __init__(self, cfg, kind, qwen, sid, pretrained=True):
+        super().__init__(cfg, kind, qwen, pretrained)
+        self.sizes = cfg["sizes"]
+        c = self.core.config
         d = c.hidden_size
         self.pad = sum(self.sizes)
         self.embedding = nn.Embedding(self.pad + 1, d, padding_idx=self.pad)
@@ -69,16 +107,6 @@ class Generator(nn.Module):
             self.register_buffer(key, tensor, persistent=False)
         for j, table in enumerate(make_trie(sid, self.sizes)):
             self.register_buffer(f"trie{j}", table, persistent=False)
-
-    def prefill(self, tokens, cache=False):
-        n = tokens.size(1)
-        pos = torch.arange(n, device=tokens.device)
-        active = tokens.ne(self.pad)
-        mask = (pos[:, None] >= pos[None, :]) & active[:, None, :]
-        return self.core(inputs_embeds=self.embedding(tokens),
-                         attention_mask={"full_attention": mask[:, None]},
-                         position_ids=(active.long().cumsum(1) - 1).clamp_min(0),
-                         use_cache=cache)
 
     def forward(self, history, target):
         # The last history token predicts digit 1. Never feed the target's final digit.

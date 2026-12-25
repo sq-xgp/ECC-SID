@@ -14,7 +14,7 @@ def validation_trace(folder, cfg):
     for epoch in range(1, done["epoch"] + 1):
         row = read_mapping(folder / f"epoch_{epoch:04d}.json")
         changed = []
-        assert row["epoch"] == epoch and row["step"] == epoch * math.ceil(109050 / cfg["batch"])
+        assert row["epoch"] == epoch and row["step"] == epoch * math.ceil((198502 - (cfg["realtime"] + 2) * 22363) / cfg["batch"])
         for k, sign in [("loss", -1), ("ndcg5", 1)]:
             v = row["val"][k]
             assert np.isfinite(v)
@@ -35,6 +35,7 @@ def values(ranks):
         hit = (ranks > 0) & (ranks <= k)
         scores[f"hr{k}"] = hit.astype(float)
         scores[f"ndcg{k}"] = np.where(hit, 1 / np.log2(ranks.clip(min=1) + 1), 0.)
+    scores["mrr10"] = np.where((ranks > 0) & (ranks <= 10), 1 / ranks.clip(min=1), 0.)
     scores["mrr20"] = np.where(ranks > 0, 1 / ranks.clip(min=1), 0.)
     return scores
 
@@ -79,6 +80,8 @@ def report(run):
             assert np.array_equal(ranks, out["rank"])
             scores[key] = values(ranks)
             for name, v in scores[key].items():
+                if name == "mrr10" and name not in summary[mode]:
+                    continue
                 for group, mask in [("ambiguous", collision), ("unique", ~collision)]:
                     assert abs(v[mask].mean() - summary[mode][group][name]) < 1e-10
                 assert abs(v.mean() - summary[mode][name]) < 1e-10
