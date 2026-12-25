@@ -35,16 +35,21 @@ class SequenceTests(unittest.TestCase):
         self.assertTrue(t["same_day_as_latest"])
 
     def test_truncation_and_realtime_length(self):
-        for r in [1, 2, 3]:
-            events = seq(1, range(1, 31), 1) + [Event(1, 31, 2 * DAY, 31)]
-            t, = final_target(*leave_last(events[::-1], r), 20, r)
+        events = seq(1, range(1, 31), 1) + [Event(1, 31, 2 * DAY, 31)]
+        parts = leave_last(events[::-1])
+        for r in [1, 2]:
+            t, = final_target(*parts, 20, r)
             self.assertEqual(t["target"], 31)
-            self.assertEqual(t["cloud_history"], list(range(11 - r, 31 - r)))
-            self.assertEqual(t["edge_history"], list(range(11, 31)))
-            self.assertEqual(t["realtime_items"], list(range(31 - r, 31)))
+            self.assertEqual(t["cloud_history"], list(range(9, 29)))
+            self.assertEqual(t["edge_history"], list(range(9+r, 29+r)))
+            self.assertEqual(t["realtime_items"], [29, 30][:r])
             self.assertFalse(t["same_day_as_latest"])
+        short = leave_last(seq(1, range(1, 6), 1))
+        t, = final_target(*short, 20, 1)
+        self.assertEqual(t["edge_history"], [0]*17 + [1, 2, 3])
+        self.assertEqual(t["target"], 5)
 
     def test_invalid_length_does_not_drop_users(self):
-        for r in [-1, 0, 4]:
+        for r in [-1, 0, 1, 3, 4]:
             with self.assertRaises(ValueError):
                 leave_last(seq(1, range(5), 1), r)

@@ -7,7 +7,7 @@ import torch
 from .compare_cost import bench
 from .compare_wire import MODES, send, receive, unpack, layout
 from .datasets import read_mapping
-from .rec_eval import data, load_model, precision, ranking
+from .rec_eval import check_checkpoint, data, load_model, precision, ranking
 from .preprocess import save_json, sha256
 
 
@@ -17,7 +17,7 @@ def restore(run, qwen, kind):
     saved = torch.load(ckpt, map_location="cpu", weights_only=True)
     stop = read_mapping(run / kind / "done.json")
     assert saved["epoch"] == stop["best"]["ndcg5"]["epoch"]
-    assert saved["config"] == cfg and saved["kind"] == kind
+    check_checkpoint(saved, cfg, kind)
     model.load_state_dict(saved["model"], strict=True)
     print(run.name, kind, "epoch", saved["epoch"], flush=True)
     return model.eval().requires_grad_(False)

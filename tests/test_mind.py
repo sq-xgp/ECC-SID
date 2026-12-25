@@ -27,6 +27,10 @@ class MindTests(unittest.TestCase):
     def test_holdout(self):
         rows = list(samples(list(range(1, 11)), 50, 5))
         self.assertEqual([s[2] for s in rows], [2, 3, 4, 5, 10])
+        fewer = list(samples(list(range(1, 11)), 50, 1))
+        self.assertEqual(fewer[:-1], rows[:-1])
+        self.assertEqual(fewer[-1][:3], rows[-1][:3])
+        self.assertEqual(fewer[-1][3], [0]*45+[1, 2, 3, 4, 5])
         self.assertEqual(rows[-2][0], "validation")
         self.assertEqual(rows[-2][1], rows[-1][1])
         self.assertEqual(rows[-1][1], [0]*46+[1, 2, 3, 4])

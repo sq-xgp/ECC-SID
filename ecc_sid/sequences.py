@@ -17,17 +17,17 @@ def utc_day(timestamp):
     return (date(1970, 1, 1) + timedelta(days=timestamp // DAY)).isoformat()
 
 
-def leave_last(events, realtime, minimum=1):
-    """One validation event, then R test events. Only the last is scored."""
-    if type(realtime) is not int or realtime < 1:
-        raise ValueError("realtime_length must be a positive integer")
+def leave_last(events, test_length=2, minimum=1):
+    """Beauty always reserves one validation event followed by two test events."""
+    if type(test_length) is not int or test_length != 2:
+        raise ValueError("Beauty requires two test events")
     users = defaultdict(list)
     for e in events:
         users[e.user].append(e)
     train, validation, test = {}, {}, {}
     for user in sorted(users):
         seq = sorted(users[user], key=lambda e: (e.timestamp, e.line))
-        cut = len(seq) - realtime - 1
+        cut = len(seq) - test_length - 1
         if cut < minimum:
             raise ValueError(f"user {user} has fewer than {minimum} training events")
         train[user] = seq[:cut]
@@ -58,14 +58,14 @@ def next_items(groups, width, *, skip, prior=None):
 
 def final_target(train, validation, test, width, realtime):
     """Cloud sees train only. Edge also sees validation and all pre-target test events."""
-    if not 1 <= realtime <= width:
+    if type(realtime) is not int or not 1 <= realtime <= min(2, width):
         raise ValueError("realtime_length must be between 1 and history_length")
     for user, events in test.items():
-        if len(validation[user]) != 1 or len(events) != realtime:
+        if len(validation[user]) != 1 or len(events) != 2:
             raise ValueError("inconsistent held-out lengths")
         target = events[-1]
         base = [e.item for e in train[user]]
-        recent = validation[user] + events[:-1]
+        recent = (validation[user] + events[:-1])[:realtime]
         live = [e.item for e in recent]
         yield dict(user_id=user, timestamp=target.timestamp, target_line=target.line,
                    target=target.item, train_count=len(base),

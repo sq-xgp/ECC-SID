@@ -39,9 +39,10 @@ def prepare(root, run, cfg):
     if cfg.get("representation") != "item":
         save_json(run / "asins.json", asins)
     r = cfg["realtime"]
-    if manifest["config"]["realtime_length"] != r:
-        raise ValueError("preprocessing and recommendation R must match")
-    n_train = 198502 - (r + 2)*22363
+    split = manifest["config"]
+    if split.get("test_length", split.get("realtime_length")) != 2 or r not in (1, 2):
+        raise ValueError("Beauty requires leave-three with one or two visible events")
+    n_train = 109050
     for split, n in zip(("train", "validation", "test"), (n_train, 22363, 22363)):
         t = pq.read_table(d / f"{split}.parquet")
         hist = "cloud_history" if split == "test" else "history"
@@ -56,11 +57,13 @@ def prepare(root, run, cfg):
         if split == "test":
             live = np.asarray(t["realtime_items"].to_pylist(), dtype=np.int32)
             rt = np.asarray(t["edge_history"].to_pylist(), dtype=np.int32)
-            assert live.shape == (n, r) and np.array_equal(live[:, 0], v)
+            assert live.shape == (n, 2) and np.array_equal(live[:, 0], v)
             assert np.array_equal(u, vu) and np.array_equal(h, vh)
             assert np.array_equal(rt, np.column_stack((h, live))[:, -cfg["history"]:])
             assert not (rt == y[:, None]).any()
-            extra["rt"] = rt
+            extra["rt"] = np.column_stack((h, live[:, :r]))[:, -cfg["history"]:]
+            if r == 1:
+                assert not (extra["rt"] == live[:, 1:2]).any()
         if split == "validation":
             v, vu, vh = y, u, h
         np.savez(run / f"{split}.npz", h=h, y=y, u=u, **extra)

@@ -14,7 +14,7 @@ def validation_trace(folder, cfg):
     for epoch in range(1, done["epoch"] + 1):
         row = read_mapping(folder / f"epoch_{epoch:04d}.json")
         changed = []
-        assert row["epoch"] == epoch and row["step"] == epoch * math.ceil((198502 - (cfg["realtime"] + 2) * 22363) / cfg["batch"])
+        assert row["epoch"] == epoch and row["step"] == epoch * math.ceil(109050 / cfg["batch"])
         for k, sign in [("loss", -1), ("ndcg5", 1)]:
             v = row["val"][k]
             assert np.isfinite(v)

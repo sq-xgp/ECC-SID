@@ -98,6 +98,8 @@ def train_epoch(model, opt, scaler, cfg, train, lengths, epoch, step):
 def main(run, qwen, kind, resume):
     torch.set_float32_matmul_precision("highest")
     torch.backends.cudnn.allow_tf32 = False
+    if (run / kind).is_symlink():
+        raise ValueError("reused weights are evaluation only")
     torch.manual_seed(read_mapping(run / "config.json")["seed"])
     cfg, model = load_model(run, kind, qwen, init=not resume)
     print("precision", model.precision, "TF32", torch.backends.cuda.matmul.allow_tf32)

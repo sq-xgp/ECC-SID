@@ -11,10 +11,10 @@ from .rec_data import prepare
 from .sequences import padded
 
 
-def build(root, run, config):
+def build(root, run, config, reuse_sid=False):
     cfg = read_mapping(config)
     r = cfg["realtime"]
-    cfg["data"] = f"data/processed/beauty/leave_last{r+1}_rt{r}"
+    cfg["data"] = "data/processed/beauty/leave_last3_rt2"
     source = root / cfg["data"]
     manifest = read_mapping(source / "manifest.json")
     if sha256(source / "interactions.parquet") != manifest["output_sha256"]["interactions.parquet"]:
@@ -37,7 +37,7 @@ def build(root, run, config):
         val = np.load(path / "validation.npz")
         width = c["history"]
         h = [by_user[u] for u in val["u"]]
-        assert all(len(seq) > r for seq in h)
+        assert all(len(seq) >= r for seq in h)
         assert np.array_equal(val["h"], [padded(seq, width) for seq in h])
         np.save(path / "validation_stale.npy",
                 np.array([padded(seq[:-r], width) for seq in h], dtype=np.int32))
@@ -54,7 +54,30 @@ def build(root, run, config):
     old = np.load(previous / "test.npz")
     new = np.load(run / "item/test.npz")
     assert np.array_equal(old["u"], new["u"]) and np.array_equal(old["y"], new["y"])
-    assert np.array_equal(old["rt"], new["rt"])
+    assert np.array_equal(old["h"], new["h"])
+    for name in ("train.npz", "validation.npz"):
+        with np.load(previous / name) as a, np.load(run / "item" / name) as b:
+            for field in ("u", "h", "y"):
+                np.testing.assert_array_equal(a[field], b[field])
+    if r == 1:
+        expected = np.column_stack((old["h"][:, 1:], val["y"]))
+        assert not (expected == old["rt"][:, -1:]).any()
+    else:
+        expected = old["rt"]
+    np.testing.assert_array_equal(expected, new["rt"])
+    if reuse_sid:
+        path = run / "sid"
+        c = read_mapping(path / "config.json")
+        c["reused_checkpoint"], c["checkpoint_sha256"] = {}, {}
+        for kind in ("cloud", "edge"):
+            checkpoint = previous / kind / "best_ndcg5.pt"
+            old_result = read_mapping(previous / (kind + "_results.json"))
+            if sha256(checkpoint) != old_result["sha256"]:
+                raise ValueError("SID weights changed")
+            c["reused_checkpoint"][kind] = old_result["epoch"]
+            c["checkpoint_sha256"][kind] = old_result["sha256"]
+            (path / kind).symlink_to(checkpoint.parent.resolve(), target_is_directory=True)
+        save_json(path / "config.json", c)
     save_json(run / "config.json", cfg)
     print("sample alignment and SID provenance OK")
 
@@ -64,5 +87,6 @@ if __name__ == "__main__":
     p.add_argument("run", type=Path)
     p.add_argument("--root", type=Path, default=ROOT)
     p.add_argument("--config", type=Path, default=ROOT / "configs/recommend/beauty_compare.json")
+    p.add_argument("--reuse-sid", action="store_true")
     a = p.parse_args()
-    build(a.root, a.run, a.config)
+    build(a.root, a.run, a.config, a.reuse_sid)

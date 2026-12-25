@@ -45,14 +45,14 @@ def read_logs(raw, minimum):
 
 
 def samples(seq, width, r):
-    cut = len(seq)-r-1
-    if cut < 2 or not 1 <= r <= width:
-        raise ValueError("need training pairs, one validation and R test events")
+    cut = len(seq)-6
+    if cut < 2 or not 1 <= r <= min(5, width):
+        raise ValueError("need training pairs, one validation and five test events")
     for i in range(1, cut):
         yield "train", padded(seq[:i], width), seq[i], None
     base = padded(seq[:cut], width)
     yield "validation", base, seq[cut], None
-    yield "test", base, seq[-1], padded(seq[:-1], width)
+    yield "test", base, seq[-1], padded(seq[:cut+r], width)
 
 
 def prepare(raw, run, cfg):
@@ -70,7 +70,7 @@ def prepare(raw, run, cfg):
     save_json(d / "items.json", items)
     save_json(d / "users.json", list(sequences))
     n = len(sequences)
-    counts = dict(train=stats["clicks"] - n*(r+2), validation=n, test=n)
+    counts = dict(train=stats["clicks"] - n*7, validation=n, test=n)
     data = {k: dict(h=np.empty((v, width), np.int32), y=np.empty(v, np.int32),
                     u=np.empty(v, np.int32)) for k, v in counts.items()}
     data["test"]["rt"] = np.empty((n, width), np.int32)
@@ -78,7 +78,7 @@ def prepare(raw, run, cfg):
     offset = dict.fromkeys(counts, 0)
     for user, seq in enumerate(sequences.values(), 1):
         ids = [items[x] for x in seq]
-        seen.update(ids[:-r-1])
+        seen.update(ids[:-6])
         for split, h, y, rt in samples(ids, width, r):
             j = offset[split]
             z = data[split]

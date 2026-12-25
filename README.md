@@ -53,15 +53,16 @@ python3 -m ecc_sid check
 使用 Amazon Reviews 2014 Beauty 5-Core 全量交互和对应元数据。安装 PyArrow（实测 Python 3.14、PyArrow 23.0.1），配置好本地路径后运行以下命令。
 
 ```bash
-python -m ecc_sid.preprocess beauty --realtime-length 2
+python -m ecc_sid.preprocess beauty
 ```
 
-[预处理配置](configs/preprocess/beauty.json) 固定两个输入文件的 SHA-256 和数据规模。可用 `--root` 指定原始数据目录。输出默认写入 `data/processed/beauty/leave_last3_rt2/`，随实时长度变化。已有目录不会覆盖，可通过 `--output` 指定新目录。
+[预处理配置](configs/preprocess/beauty.json) 固定两个输入文件的 SHA-256 和数据规模。可用 `--root` 指定原始数据目录。输出默认写入 `data/processed/beauty/leave_last3_rt2/`。已有目录不会覆盖，可通过 `--output` 指定新目录。
 
 - 每位用户按时间升序排列，同时间按原始行号排序。只有日期时无法还原日内先后。按用户留出末尾行为后，不同用户的训练和测试日期可能交叉。
-- 设实时长度为 R，默认 2。每位用户留出最后 R+1 条，第一条用于验证，余下 R 条属于测试集。R 必须为正且不大于历史窗口，每位用户都须有足够的训练历史，否则报错。更改 R 会改变训练和验证划分。
-- 训练从第 2 条开始滑动预测。验证用训练历史预测倒数第 3 条（R=2）。仅使用物品序列，保留最近 20 条，不足左补 0，长度不含补位。用户和物品从 1 编号。
-- 测试每人只预测最后一条。云侧取最近 20 条训练历史，端侧将验证行为和目标前的测试行为追加到训练历史后再取最近 20 条。R=2 时，输入最多为 18 条训练历史和 2 条实时行为。验证和测试行为均不参与参数训练。
+- Beauty 固定留三。每位用户末尾三条依次为验证项、第一条测试行为和最终测试目标。实时长度只控制推理时可见的行为，不改变训练、验证、测试的划分。
+- 训练从第 2 条开始滑动预测。验证用训练历史预测倒数第 3 条。仅使用物品序列，保留最近 20 条，不足左补 0，长度不含补位。用户和物品从 1 编号。
+- 测试每人只预测最后一条。H 使用训练段最近 20 条。RT=1 仅加入验证项，倒数第二条不参与输入或历史过滤。RT=2 再加入倒数第二条。均保留末尾 20 条，不足左补零。四组实验只切换推理输入。
+
 - `train.parquet`、`validation.parquet`、`test.parquet` 为样本。`interactions.parquet` 保存全部交互和原始行号，`item_metadata.parquet` 保存目录元数据，`users.json` 和 `items.json` 保存映射。统计见 `statistics.json`，配置、版本和文件校验值见 `manifest.json`。
 
 ## 版本管理
@@ -126,17 +127,14 @@ python -m ecc_sid.rec_report "$run"
 
 ## Beauty 同预算对照实验
 
-[对照配置](configs/recommend/beauty_compare.json)中的 `cloud.precision`、`edge.precision` 可选 `fp32` 或 `bf16`。本次两端均为 FP32，关闭 TF32。`realtime` 决定留出数量，须与预处理的 `--realtime-length` 相同。R=1 时每人最后一条是测试目标，倒数第二条是验证目标及测试时的实时行为。训练集共有 131,413 个预测样本。两套方案共享一份划分和样本顺序。SID 使用此前第 484 轮导出的固定编码，复用前会检查物品映射和校验值。传统模型不读取编码表、物品文本或交互反馈。用户编号仅供核验样本对应关系。
+[对照配置](configs/recommend/beauty_compare.json)使用云侧 BF16、端侧 FP32，关闭 TF32。实时长度由推荐配置的 `realtime` 选择。预处理目录名中的 rt2 表示可用的两条行为。两套模型共享 109,050 个训练样本，每位用户一个验证目标和一个测试目标。使用 `--reuse-sid` 可核验并复用已有留三 SID 权重，输出在新目录，原始检查点保持不变。下例仅补训 Item ID，并复测两套模型的独立推荐。
 
 ```bash
-# 预处理已存在时跳过第一行
-python -m ecc_sid.preprocess beauty --realtime-length 1
-run=runs/beauty/fp32_rt1_s37
+run=runs/beauty/leave3_s37
 qwen=/path/to/local/Qwen3-0.6B
-python -m ecc_sid.compare_data "$run"
-# 切换至包含 PyTorch 和 Transformers 的环境，选择四张空闲卡
+python -m ecc_sid.compare_data "$run" --reuse-sid
 GPUS="0 1 2 3" bash ecc_sid/compare_train.sh "$run" "$qwen" > "$run/process.log" 2>&1
-bash ecc_sid/compare_post.sh "$run" "$qwen" > "$run/coop.log" 2>&1
+python -m ecc_sid.standalone_report "$run"
 ```
 
 两套方法共用同一个主干实现、优化器和训练循环。Item ID 的输入向量与输出矩阵共享，行 0 仅用于左补齐。使用最后一个有效位置对全部 12,101 个物品做点积和交叉熵。SID 模型生成五位离散码。词表和输出头的差别影响参数、计算和部署存储。两者的训练 Loss 不可直接比较。用各自的验证 NDCG@5 最优权重做四组独立测试以及预算相同的协同实验。
@@ -179,7 +177,7 @@ FP16 使用 autocast、动态梯度缩放、FP32 主权重和 AdamW 状态。Qwe
 `rec_variant` 在新目录复用同一个已完成实验的样本，单独选择训练角色，测试时仅等待该角色完成。SID 还会核验 RQ 导出的物品顺序、文件摘要和消歧位。示例使用 Beauty R=1 的样本。
 
 ```bash
-base=runs/beauty/fp32_rt1_s37
+base=runs/beauty/leave3_s37
 rq=runs/beauty/rqvae_sbert_mpnet_k64_s37_b2048
 out=runs/beauty/variants
 python -m ecc_sid.rec_variant "$base/sid" "$out/sid" --kind edge --precision fp32 --rq "$rq"

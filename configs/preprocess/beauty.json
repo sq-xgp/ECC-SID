@@ -5,7 +5,7 @@
   "split_strategy": "user_leave_last",
   "history_length": 20,
   "min_history": 1,
-  "realtime_length": 2,
+  "test_length": 2,
   "expected": {"users": 22363, "items": 12101, "events": 198502},
   "sha256": {
     "reviews": "e5925ec99023f1dc9c7d3dff7ef34cfeacd40d1b981b5525e1e4ba9c8abc18fe",

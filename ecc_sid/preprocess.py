@@ -102,7 +102,7 @@ def prepare(cfg, root, out):
         if sha256(files[key][0]) != expected:
             raise ValueError(f"unexpected SHA-256 for {key}")
     events, items = read_reviews(files["reviews"][0], out, cfg["expected"])
-    width, rt, minimum = (cfg[k] for k in ("history_length", "realtime_length", "min_history"))
+    width, rt, minimum = (cfg[k] for k in ("history_length", "test_length", "min_history"))
     if cfg["split_strategy"] != "user_leave_last":
         raise ValueError("expected a user_leave_last config")
     parts = leave_last(events, rt, minimum)
@@ -161,18 +161,14 @@ def prepare(cfg, root, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", choices=["beauty"])
-    parser.add_argument("--realtime-length", type=int)
     parser.add_argument("--root", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     cfg = read_mapping(ROOT / "configs" / "preprocess" / f"{args.dataset}.json")
-    if args.realtime_length is not None:
-        cfg["realtime_length"] = args.realtime_length
-    rt = cfg["realtime_length"]
-    if type(rt) is not int or not 1 <= rt <= cfg["history_length"] or not 1 <= cfg["min_history"] <= cfg["history_length"]:
-        parser.error("invalid realtime length or history limits")
+    if cfg["test_length"] != 2 or not 1 <= cfg["min_history"] <= cfg["history_length"]:
+        parser.error("Beauty requires two test events and valid history limits")
     root = args.root or read_mapping(ROOT / "paths.local.json")[args.dataset]
-    out = args.output or ROOT / "data" / "processed" / args.dataset / f"leave_last{rt + 1}_rt{rt}"
+    out = args.output or ROOT / "data" / "processed" / args.dataset / "leave_last3_rt2"
     if out.exists():
         parser.error(f"{out} exists, select a new --output")
     out.parent.mkdir(parents=True, exist_ok=True)

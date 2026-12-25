@@ -45,7 +45,8 @@ def prepare(src, out, kind, precision, rq=None):
     cfg = read_mapping(src / "config.json")
     cfg["only_kind"] = kind
     cfg[kind]["precision"] = precision
-    cfg.pop("transport", None)
+    for key in ("transport", "reused_checkpoint", "checkpoint_sha256"):
+        cfg.pop(key, None)
     out.mkdir(parents=True, exist_ok=False)
     for f in ("train.npz", "validation.npz", "test.npz"):
         shutil.copyfile(src / f, out / f)

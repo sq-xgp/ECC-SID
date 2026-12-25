@@ -88,12 +88,37 @@ def evaluate(model, cfg, dataset, run, name=None):
     return metrics
 
 
+def check_checkpoint(saved, cfg, kind):
+    original = saved["config"]
+    if saved["kind"] != kind:
+        raise ValueError("wrong model side")
+    if original == cfg:
+        return
+    # Only an audited, fixed-split test view may reuse a prior Beauty checkpoint.
+    if "reused_checkpoint" not in cfg or cfg["dataset"] != "beauty":
+        raise ValueError("wrong checkpoint")
+    if cfg["reused_checkpoint"][kind] != saved["epoch"]:
+        raise ValueError("wrong selection")
+    for key, value in original.items():
+        if key == "realtime":
+            continue
+        expected = cfg[key]
+        if key in ("edge", "cloud") and "sid_lr" in value:
+            value = value.copy()
+            value["embedding_lr"] = value.pop("sid_lr")
+        if expected != value:
+            raise ValueError(f"incompatible checkpoint: {key}")
+    if original.get("representation", "sid") != cfg["representation"]:
+        raise ValueError("wrong representation")
+
+
 def test_pair(run, qwen, kind):
     cfg, model = load_model(run, kind, qwen, init=False)
     file = run / kind / "best_ndcg5.pt"
     saved = torch.load(file, map_location="cpu", weights_only=True)
-    if saved["config"] != cfg or saved["kind"] != kind:
-        raise ValueError("wrong checkpoint")
+    check_checkpoint(saved, cfg, kind)
+    if "reused_checkpoint" in cfg and sha256(file) != cfg["checkpoint_sha256"][kind]:
+        raise ValueError("unexpected checkpoint digest")
     model.load_state_dict(saved["model"])
     result = {"epoch": saved["epoch"], "sha256": sha256(file), "validation": saved["val"]}
     del saved

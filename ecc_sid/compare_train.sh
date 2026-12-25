@@ -22,6 +22,10 @@ for module in rec_train rec_eval; do
     jobs=()
     for variant in sid item; do
         for kind in cloud edge; do
+            if [[ "$module" = rec_train && -f "$run/$variant/$kind/done.json" ]]; then
+                echo "Reuse $variant $kind"
+                continue
+            fi
             worker "$variant" "$kind" "${gpu[${#jobs[@]}]}" "$module" &
             jobs+=("$!")
         done
