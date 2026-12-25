@@ -212,3 +212,15 @@ done
 ```
 
 端侧只读取 Qwen 架构配置，从头初始化。Item ID 分支仅复制相同的样本，使用可训练的共享输入输出向量。数据统计、RQ 和端侧指标依次保存在 samples/manifest.json、rq/report.json 及各分支的 edge_results.json。
+
+## Beauty 三种实时长度的配对评测
+
+在 `compare_data --reuse-sid` 之后、训练和评测之前执行以下命令。仅使用原有第 323 轮 SBERT Best Recon，训练参数从 BERT SID 配置继承。每个模型只训练一次，以验证 NDCG@5 选择一个检查点，依次评测 H、RT1 和 RT2。每组输出独立的逐用户排名，训练集、验证集与末次点击目标逐一核对。复用 BERT 的训练目录只用于读取。
+
+```bash
+python -m ecc_sid.beauty_views "$run" --rq runs/beauty/rqvae_sbert_mpnet_k64_s37_b2048
+# 在设置好训练环境的 Linux 主机上运行，QWEN 为本地模型目录
+tmux new-session -d -s beauty_views "bash ecc_sid/beauty_queue.sh '$run' '$qwen' >> '$run/queue.log' 2>&1"
+```
+
+排队程序只选无其他计算进程的空闲 GPU，分别运行两侧的 Item ID、SBERT SID 补训和三套模型的测试。完成后 `standalone.json` 汇总 18 组和配对差值区间。每组的 *_results.json 里 history、realtime、realtime2 分别对应 0、1、2 条新增行为。

@@ -53,3 +53,20 @@ class SequenceTests(unittest.TestCase):
         for r in [-1, 0, 1, 3, 4]:
             with self.assertRaises(ValueError):
                 leave_last(seq(1, range(5), 1), r)
+
+
+class BeautyViewTests(unittest.TestCase):
+    def test_visibility_and_target(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("requires NumPy")
+        from ecc_sid.beauty_views import verify_views
+        v = dict(h=np.array([[0, 1, 2]]), u=np.array([1]), y=np.array([3]))
+        a = dict(v, y=np.array([5]), rt=np.array([[1, 2, 3]]))
+        b = dict(a, rt=np.array([[2, 3, 4]]))
+        np.testing.assert_array_equal(verify_views(a, v, b), b["rt"])
+        with self.assertRaises(AssertionError):
+            verify_views(dict(a, rt=np.array([[1, 2, 4]])), v, b)
+        with self.assertRaises(AssertionError):
+            verify_views(a, v, dict(b, y=np.array([6])))

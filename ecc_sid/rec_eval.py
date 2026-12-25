@@ -125,6 +125,16 @@ def test_pair(run, qwen, kind):
     for group, rt in [("history", False), ("realtime", True)]:
         result[group] = evaluate(model, cfg, data(run, "test", rt), run, kind + "_" + group)
         print(kind, group, result[group], flush=True)
+    if (run / "views.json").exists():
+        hashes = read_mapping(run / "views.json")
+        for key, digest in hashes.items():
+            path = run / ("rt2.npy" if key == "rt2" else key)
+            if sha256(path) != digest:
+                raise ValueError("view files changed")
+        _, target, user = data(run, "test")
+        history = torch.as_tensor(np.load(run / "rt2.npy"), device=target.device, dtype=torch.long)
+        result["realtime2"] = evaluate(model, cfg, (history, target, user), run, kind + "_realtime2")
+        print(kind, "realtime2", result["realtime2"], flush=True)
     save_json(run / f"{kind}_results.json", result)
 
 
