@@ -33,6 +33,13 @@ def reuse_inputs(previous, run, cfg):
     save_json(run / "embedding.json", meta)
 
 
+def text_encoder(cfg):
+    """Accept the original BERT configs and new named Hugging Face encoders."""
+    if ("text_encoder" in cfg) == ("bert" in cfg):
+        raise ValueError("specify exactly one text encoder")
+    return cfg.get("text_encoder", cfg.get("bert"))
+
+
 def content(row, fields):
     values = dict(row)
     cats = (cat for path in row["categories"] or [] for cat in path)
@@ -61,7 +68,7 @@ def main():
     rows.sort(key=lambda r: r["item_id"])
     if [r["item_id"] for r in rows] != list(range(1, cfg["items"] + 1)):
         raise ValueError("non-contiguous item IDs")
-    texts = [content(r, cfg["bert"]["fields"]) for r in rows]
+    texts = [content(r, text_encoder(cfg)["fields"]) for r in rows]
     items = pq.read_table(source / "interactions.parquet", columns=["item_id"],
                           filters=[("split", "=", "train")])
     seen = sorted(set(items["item_id"].to_pylist()))

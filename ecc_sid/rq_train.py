@@ -15,6 +15,7 @@ from autoencoders.function import kmeans_cluster_centers
 
 from .datasets import read_mapping
 from .preprocess import save_json, sha256
+from .rq_data import text_encoder
 from .rq_metrics import MONITORS, catalog_stats, codebook_sizes, update_bests
 
 
@@ -52,7 +53,7 @@ def build(cfg, device):
     params.pop("codebook_sizes", None)
     params.update(num_quantizers=len(sizes), codebook_size=max(sizes))
     rq = ResidualQuantizedAutoencoderConfig(**params)
-    d = cfg["bert"]["dimension"]
+    d = text_encoder(cfg)["dimension"]
     dims = [d, *cfg["hidden_dims"], rq.latent_dim]
     encoder = nn.Sequential(mlp(dims), nn.LayerNorm(rq.latent_dim))
     kwargs = dict(config=rq, sample_spec=TensorSpec(shape=(d,)), encoder=encoder,

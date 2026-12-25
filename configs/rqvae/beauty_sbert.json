@@ -1,0 +1,42 @@
+{
+  "dataset": "beauty",
+  "preprocessed": "data/processed/beauty/leave_last3_rt2",
+  "seed": 37,
+  "items": 12101,
+  "seen_items": 11998,
+  "validation_items": 1200,
+  "text_encoder": {
+    "model_id": "sentence-transformers/all-mpnet-base-v2",
+    "revision": "e8c3b32edf5434bc2275fc9bab85f82640a19130",
+    "weights_sha256": "78c0197b6159d92658e319bc1d72e4c73a9a03dd03815e70e555c5ef05615658",
+    "fields": ["title", "categories", "description"],
+    "max_length": 80,
+    "batch_size": 128,
+    "pooling": "masked_mean_l2_sqrt_dim",
+    "dimension": 768
+  },
+  "hidden_dims": [512, 256, 128, 64],
+  "activation": "GELU",
+  "encoder_output": "LayerNorm",
+  "dropout": 0,
+  "autoencoders": "0.6.8",
+  "rq": {
+    "latent_dim": 32,
+    "codebook_sizes": [64, 64, 64, 64],
+    "kmeans_init": true,
+    "kmeans_iters": 12,
+    "assignment_strategy": "nearest",
+    "sinkhorn_epsilon": 0.0,
+    "use_ema_codebook": false,
+    "dead_code_reset": false,
+    "commitment_weight": 0.25,
+    "codebook_weight": 1.0
+  },
+  "optimizer": {"lr": 0.001, "weight_decay": 0.0001, "betas": [0.9, 0.999]},
+  "batch_size": 2048,
+  "eval_batch_size": 1024,
+  "clip_grad_norm": 1.0,
+  "patience": 50,
+  "max_epochs": null,
+  "precision": "float32"
+}

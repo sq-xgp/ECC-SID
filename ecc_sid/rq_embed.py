@@ -1,9 +1,25 @@
-"""Encode static item content with frozen, local BERT weights."""
+"""Encode static item content with frozen, local transformer weights."""
 import argparse
 from pathlib import Path
 
 from .datasets import read_mapping
+from .rq_data import text_encoder
 from .preprocess import save_json, sha256
+
+
+def pool(hidden, mask, method):
+    import torch
+    if method == "masked_mean_l2_sqrt_dim":
+        active = mask.unsqueeze(-1)
+        x = (hidden * active).sum(1) / active.sum(1).clamp_min(1)
+    elif method == "cls_l2_sqrt_dim":
+        x = hidden[:, 0]
+    elif method == "last_l2_sqrt_dim":
+        last = (mask * torch.arange(mask.size(1), device=mask.device)).amax(dim=1)
+        x = hidden[torch.arange(len(hidden), device=hidden.device), last]
+    else:
+        raise ValueError(f"unsupported pooling {method}")
+    return torch.nn.functional.normalize(x.float()) * hidden.size(-1)**0.5
 
 
 def main():
@@ -13,21 +29,23 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
-    parser.add_argument("--bert", type=Path, required=True)
+    parser.add_argument("--model-dir", "--bert", dest="model_dir", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
     run = args.run
     cfg = read_mapping(run / "config.json")
-    b = cfg["bert"]
+    b = text_encoder(cfg)
     if (run / "embedding.json").exists():
         raise FileExistsError("embeddings already generated")
-    if sha256(args.bert / "model.safetensors") != b["weights_sha256"]:
-        raise ValueError("wrong BERT weights")
+    if sha256(args.model_dir / "model.safetensors") != b["weights_sha256"]:
+        raise ValueError("text encoder hash mismatch")
     texts = read_mapping(run / "input.json")["texts"]
     torch.manual_seed(cfg["seed"])
-    tokenizer = AutoTokenizer.from_pretrained(args.bert, local_files_only=True)
-    model = AutoModel.from_pretrained(args.bert, local_files_only=True,
+    tokenizer = AutoTokenizer.from_pretrained(args.model_dir, local_files_only=True)
+    model = AutoModel.from_pretrained(args.model_dir, local_files_only=True,
                                       use_safetensors=True).to(args.device).eval()
+    if model.config.hidden_size != b["dimension"]:
+        raise ValueError("text encoder output dimension differs from the configured RQ input")
     blocks, unique = [], set()
     with torch.inference_mode():
         for i in range(0, len(texts), b["batch_size"]):
@@ -37,14 +55,13 @@ def main():
                           zip(tokens.input_ids, tokens.attention_mask))
             tokens = tokens.to(args.device)
             hidden = model(**tokens).last_hidden_state
-            mask = tokens.attention_mask.unsqueeze(-1)
-            mean = (hidden * mask).sum(1) / mask.sum(1)
-            blocks.append((torch.nn.functional.normalize(mean) * b["dimension"]**0.5).cpu())
+            blocks.append(pool(hidden, tokens.attention_mask, b["pooling"]).cpu())
     x = torch.cat(blocks)
     if x.shape != (cfg["items"], b["dimension"]) or not torch.isfinite(x).all():
         raise ValueError("invalid embedding tensor")
     np.save(run / "embedding.npy", x.numpy())
-    summary = dict(shape=list(x.shape), unique_tokens=len(unique), unique_texts=len(set(texts)),
+    summary = dict(model_id=b.get("model_id", "bert"), revision=b.get("revision"),
+                   device=args.device, pooling=b["pooling"], shape=list(x.shape), unique_tokens=len(unique), unique_texts=len(set(texts)),
                    sha256=sha256(run / "embedding.npy"), input_sha256=sha256(run / "input.json"),
                    config_sha256=sha256(run / "config.json"))
     save_json(run / "embedding.json", summary)

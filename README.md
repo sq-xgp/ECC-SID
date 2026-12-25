@@ -155,3 +155,19 @@ bash ecc_sid/compare_post.sh "$run" "$qwen" > "$run/coop.log" 2>&1
 - 下发时不额外补候选。以云侧传输的候选集合是否包含目标定义候选覆盖率，另记录候选平均数量与全局目录覆盖。SID 根据静态前缀索引展开。各组按分数取最多 20 条后，过滤该次最终推理可见的历史物品，不回填。主指标按全部用户计算。协同组不允许跨越所收前缀或候选列表。
 - 算力按矩阵乘法和注意力的稠密形状估计，1 次乘加计 2 FLOPs，包含预测头，不含排序、归一化等非矩阵算子。存储分别报告浮点参数及实际 SID 静态查找表，排除优化器、通用物品目录和运行时 KV 缓存。单请求延迟在同一张空闲 GPU 上串行测量，预热 20 次、固定种子抽取 200 个用户，每次同步。协同计时包括相应端的打包或解包，不含网络和加载，属于服务器模拟。
 - `locked.json` 记录验证网格和选择，`comparison.json` 聚合排名、逐轮验证、性能和配对差异。报告程序用 NumPy 独立拆包并检查物品范围、候选从属、用户、历史过滤、最优权重和所有排名分数。
+
+## 更换内容编码器和导出语义码
+
+[Sentence-BERT 对照配置](configs/rqvae/beauty_sbert.json) 使用 [all-mpnet-base-v2](https://huggingface.co/sentence-transformers/all-mpnet-base-v2/tree/e8c3b32edf5434bc2275fc9bab85f82640a19130)。与原始 BERT 使用同一批 12,101 个物品、相同文本、相同的 10,798 个码本训练物品和 1,200 个验证物品。这里保留原始 RQ 实验的物品划分，推荐模型中的实时行为长度不改变这次码本对照。语义码本为 64×64×64×64。使用 Transformers 直接加载冻结的编码器，按掩码均值池化、L2 归一化，再沿用原实验的 √768 缩放。为了控制输入长度，文本上限是 80 个 Token。
+
+```bash
+run=runs/beauty/rqvae_sbert_mpnet_k64_s37_b2048
+python -m ecc_sid.rq_data "$run" --config configs/rqvae/beauty_sbert.json
+python -m ecc_sid.rq_embed "$run" --model-dir /path/to/all-mpnet-base-v2 --device cpu
+python -m ecc_sid.rq_train "$run" --device cpu
+python -m ecc_sid.rq_export "$run" --key all --device cpu
+```
+
+可将设备改为 cuda，建议训练与导出使用相同设备。对其他提供 last_hidden_state 的本地 Hugging Face 编码器，修改 text_encoder 中的模型来源、版本、model.safetensors 校验值、文本字段、截断长度和向量维度。支持 masked_mean_l2_sqrt_dim、cls_l2_sqrt_dim、last_l2_sqrt_dim 三种池化方式。若编码器另有投影层或专用提示，需显式适配。旧版 bert 配置和 --bert 参数仍可使用。
+
+导出程序检查权重、输入顺序和目录统计。export_recon/sid.npy 的第 i 行对应 item_id=i+1，内容为四位原始语义码，item_sid.csv 同时提供 ASIN。另有 export_loss 和 export_collision。只有最大冲突组不超过 22 时才单独写出 sid_d22.npy，保留四位原件。替换内容编码器会改变 SID 含义，请勿直接代入其他码本训练的推荐模型。
