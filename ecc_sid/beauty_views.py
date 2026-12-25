@@ -42,7 +42,7 @@ def prepare(run, rq, root=ROOT):
     for key in ("reused_checkpoint", "checkpoint_sha256", "transport"):
         cfg.pop(key, None)
     attach_sid(out, cfg, rq, json.loads((out / "asins.json").read_text()))
-    if cfg["sizes"] != [64]*4+[22]:
+    if cfg["sizes"] != export["sizes"] + [export["stats"]["largest"]]:
         raise ValueError("unexpected disambiguation width")
     save_json(out / "config.json", cfg)
     names = ("train.npz", "validation.npz", "test.npz")

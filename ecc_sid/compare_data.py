@@ -13,6 +13,9 @@ from .sequences import padded
 
 def build(root, run, config, reuse_sid=False):
     cfg = read_mapping(config)
+    previous = root / cfg["source_sid"]
+    base = read_mapping(previous / "config.json")
+    cfg["sizes"] = base["sizes"]
     r = cfg["realtime"]
     cfg["data"] = "data/processed/beauty/leave_last3_rt2"
     source = root / cfg["data"]
@@ -41,7 +44,6 @@ def build(root, run, config, reuse_sid=False):
         assert np.array_equal(val["h"], [padded(seq, width) for seq in h])
         np.save(path / "validation_stale.npy",
                 np.array([padded(seq[:-r], width) for seq in h], dtype=np.int32))
-    previous = root / cfg["source_sid"]
     assert sha256(source / "items.json") == sha256(root / read_mapping(previous / "config.json")["data"]
                                                      / "items.json")
     assert sha256(previous / "sid.npy") == cfg["sid_sha256"]
@@ -65,9 +67,21 @@ def build(root, run, config, reuse_sid=False):
     else:
         expected = old["rt"]
     np.testing.assert_array_equal(expected, new["rt"])
+    path = run / "sid"
+    c = read_mapping(path / "config.json")
+    if not reuse_sid:
+        import json
+        from .sid_table import freeze
+        codes = np.load(previous / "sid.npy")[:, :4]
+        names = json.loads((path / "asins.json").read_text())
+        freeze(path, c, names, codes, base["sizes"][:4], cfg["rq_sha256"])
+        cfg.update(sizes=c["sizes"], sid_sha256=c["sid_sha256"])
+        save_json(path / "config.json", c)
     if reuse_sid:
-        path = run / "sid"
-        c = read_mapping(path / "config.json")
+        if "k5" in base:
+            for key in ("k5", "catalog_sha256"):
+                c[key] = cfg[key] = base[key]
+            shutil.copyfile(previous / "original_ids.json", path / "original_ids.json")
         c["reused_checkpoint"], c["checkpoint_sha256"] = {}, {}
         for kind in ("cloud", "edge"):
             checkpoint = previous / kind / "best_ndcg5.pt"

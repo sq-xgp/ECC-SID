@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .datasets import ROOT, read_mapping
 from .preprocess import sha256, save_json
-from .rec_data import add_digit
+from .sid_table import allocate, catalog_hash
 from .rq_metrics import catalog_stats, codebook_sizes
 
 
@@ -52,13 +52,14 @@ def export(run, key, device, root=ROOT):
         writer.writerow(["item_id", "news_id" if cfg["dataset"] == "mind_small" else "asin"] + [f"s{i+1}" for i in range(len(sizes))])
         for i, (asin, row) in enumerate(zip(names, a), 1):
             writer.writerow([i, asin, *row.tolist()])
-    # Preserve the four semantic codes separately, including identical tuples.
-    # Export a compatible auxiliary table only if the existing 22-way head can represent it.
-    if len(sizes) == 4 and stats["largest"] <= 22:
-        unique, _ = add_digit(a.tolist(), names, 22)
-        np.save(out / "sid_d22.npy", np.asarray(unique, dtype=np.min_scalar_type(max(22, *sizes)-1)))
+    extra = dict(catalog_sha256=catalog_hash(names), manifest_sha256=sha256(catalog / "manifest.json"))
+    if len(sizes) == 4:
+        full, _, resolved = allocate(a, names, sizes)
+        np.save(out / "sid_full.npy", full)
+        save_json(out / "original_ids.json", names)
+        extra.update(k5=resolved[-1], full_sizes=resolved)
     summary = dict(checkpoint=path.name, checkpoint_sha256=report["sha256"], epoch=s["epoch"],
-                   sizes=sizes, stats=stats, files={p.name: sha256(p) for p in out.iterdir()})
+                   sizes=sizes, stats=stats, **extra, files={p.name: sha256(p) for p in out.iterdir()})
     save_json(out / "summary.json", summary)
     print(key, s["epoch"], stats, flush=True)
 

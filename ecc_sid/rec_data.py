@@ -1,24 +1,10 @@
 """Prepare only the approved standalone recommendation experiments."""
 import argparse
-from collections import Counter
+from .sid_table import add_digit, freeze
 from pathlib import Path
 
 from .datasets import ROOT, read_mapping
 from .preprocess import save_json, sha256
-
-
-def add_digit(paths, asins, size):
-    counts = Counter()
-    result = [None] * len(paths)
-    for i in sorted(range(len(paths)), key=asins.__getitem__):
-        key = tuple(paths[i])
-        if counts[key] >= size:
-            raise ValueError("ambiguity digit overflows")
-        result[i] = (*key, counts[key])
-        counts[key] += 1
-    if len(set(result)) != len(paths):
-        raise ValueError("duplicate complete IDs")
-    return result, counts
 
 
 def prepare(root, run, cfg):
@@ -71,6 +57,8 @@ def prepare(root, run, cfg):
 
 
 def encode(root, run, cfg):
+    if any((run / path).exists() for path in ("sid.npy", "sid.json", "cloud", "edge")):
+        raise FileExistsError("encode into a fresh run to preserve the frozen SID mapping")
     import torch
     import numpy as np
     from .rq_train import build, load_checkpoint
@@ -92,18 +80,10 @@ def encode(root, run, cfg):
         original = torch.cat([net(xb).codebook_indices for xb in x.split(1024)]).cpu().tolist()
     import json
     asins = json.loads((run / "asins.json").read_text())
-    assert len(asins) == len(original) == 12101
-    paths, counts = add_digit(original, asins, cfg["sizes"][-1])
-    sid = np.asarray(paths, dtype=np.int32)
-    assert (sid >= 0).all() and (sid < np.asarray(cfg["sizes"])).all()
-    freq = np.asarray([counts[tuple(p)] for p in original], dtype=np.int32)
-    assert len(counts) == 11801 and max(counts.values()) == 22 and (freq > 1).sum() == 527
-    np.save(run / "sid.npy", sid)
-    np.save(run / "multiplicity.npy", freq)
-    stats = dict(unique=len(set(paths)), semantic_unique=len(counts), affected=int((freq > 1).sum()),
-                 max_group=max(counts.values()), fifth=np.bincount(sid[:, -1]).tolist(),
-                 sizes=cfg["sizes"], sha256=sha256(run / "sid.npy"))
-    save_json(run / "sid.json", stats)
+    from .rq_metrics import codebook_sizes
+    sizes = codebook_sizes(saved["config"]["rq"])
+    stats = freeze(run, cfg, asins, original, sizes, cfg["rq_sha256"])
+    save_json(run / "config.json", cfg)
     print(stats)
 
 

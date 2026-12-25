@@ -100,6 +100,11 @@ class Generator(Backbone):
     def __init__(self, cfg, kind, qwen, sid, pretrained=True):
         super().__init__(cfg, kind, qwen, pretrained)
         self.sizes = cfg["sizes"]
+        raw = np.asarray(sid)
+        if (len(self.sizes) != 5 or raw.ndim != 2 or raw.shape[1] != 5
+                or raw.dtype.kind not in "iu" or (raw < 0).any() or (raw >= self.sizes).any()
+                or cfg.get("k5", self.sizes[-1]) != self.sizes[-1]):
+            raise ValueError("invalid SID vocabulary")
         c = self.core.config
         d = c.hidden_size
         self.pad = sum(self.sizes)

@@ -105,7 +105,7 @@ python -u -m ecc_sid.rq_train "$run"
 
 ## Beauty 五位 SID 独立推荐
 
-[配置](configs/recommend/beauty.json)固定 4×64 码本第 484 轮的 Best Recon、Qwen3-0.6B 权重校验值、训练及解码参数。按同一四位 SID 内的 ASIN 升序从 0 编号，消歧位有 22 个取值。第五位仅解决物品映射歧义，不改变 RQ 模型。物品 ID 为 1 到 12,101，0 仅用于补齐。SID 词表使用四段 64 和一段 22，PAD 为 278。
+[配置](configs/recommend/beauty.json)固定 4×64 码本第 484 轮的 Best Recon、Qwen3-0.6B 权重校验值、训练及解码参数。按同一四位 SID 内的 ASIN 升序从 0 编号，该检查点的最大碰撞组有 22 个物品。第五位仅解决物品映射歧义，不改变 RQ 模型。物品 ID 为 1 到 12,101，0 仅用于补齐。本例 SID 词表使用四段 64 和一段 22，PAD 为 278。
 
 在仓库根目录准备输入。先用 PyArrow 环境读取 Parquet，再用安装了前述 PyTorch、autoencoders 和 Transformers 的环境执行编码和训练。服务器上只读取本地模型。以下命令中的 Qwen 目录应含 config.json 和 model.safetensors。
 
@@ -168,7 +168,7 @@ python -m ecc_sid.rq_export "$run" --key all --device cpu
 
 可将设备改为 cuda，建议训练与导出使用相同设备。对其他提供 last_hidden_state 的本地 Hugging Face 编码器，修改 text_encoder 中的模型来源、版本、model.safetensors 校验值、文本字段、截断长度和向量维度。支持 masked_mean_l2_sqrt_dim、cls_l2_sqrt_dim、last_l2_sqrt_dim 三种池化方式。若编码器另有投影层或专用提示，需显式适配。旧版 bert 配置和 --bert 参数仍可使用。
 
-导出程序检查权重、输入顺序和目录统计。export_recon/sid.npy 的第 i 行对应 item_id=i+1，内容为四位原始语义码，item_sid.csv 同时提供 ASIN。另有 export_loss 和 export_collision。只有最大冲突组不超过 22 时才单独写出 sid_d22.npy，保留四位原件。替换内容编码器会改变 SID 含义，请勿直接代入其他码本训练的推荐模型。
+导出程序检查权重、输入顺序和目录统计。export_recon/sid.npy 的第 i 行对应 item_id=i+1，内容为四位原始语义码，item_sid.csv 同时提供 ASIN。另有 export_loss 和 export_collision。四位语义码另存，五位完整映射见 sid_full.npy。替换内容编码器会改变 SID 含义，请勿直接代入其他码本训练的推荐模型。
 
 ## 单侧训练和计算精度
 
@@ -194,7 +194,7 @@ done
 按 [MIND 官方研究许可](https://msnews.github.io/#getting-start) 获取数据，原始目录包含 train 和 dev，每个目录中需有 behaviors.tsv 和 news.tsv。数据保留在私有目录。引用 Wu 等人的 [MIND 论文](https://aclanthology.org/2020.acl-main.331/)。
 本任务将两个文件的用户按匿名 ID 合并，每人只读取一次一致的历史快照，追加按时间排序的正点击。时间相同时保留文件、行与曝光列表顺序，无法还原同次曝光内的真实先后。保留重复点击。未点击曝光不进入序列。使用筛选后所有被点击新闻形成全库，指标不能直接与官方曝光排序榜单比较。
 
-`configs/preprocess/mind_small.json` 控制最短序列 10、历史上限 50、实时长度 5。每人末 6 条中的首条作验证，末条作测试目标。H 输入只含训练历史，RT 输入再追加验证和前 4 条测试，左填充或截为最近 50 条。按模型输入过滤已见物品且不补位，重复目标可能无法命中。前缀逐条生成训练样本。训练段出现的物品按种子 37 留出 10% 做 RQ 验证。新闻文本使用标题、两级类别和摘要。四位 64 路语义码后按新闻 ID 排序追加消歧位，词表为 22 和最大碰撞组大小中的较大值。
+`configs/preprocess/mind_small.json` 控制最短序列 10、历史上限 50、实时长度 5。每人末 6 条中的首条作验证，末条作测试目标。H 输入只含训练历史，RT 输入再追加验证和前 4 条测试，左填充或截为最近 50 条。按模型输入过滤已见物品且不补位，重复目标可能无法命中。前缀逐条生成训练样本。训练段出现的物品按种子 37 留出 10% 做 RQ 验证。新闻文本使用标题、两级类别和摘要。四位 64 路语义码后按新闻 ID 排序追加消歧位，词表由完整目录的最大碰撞组大小确定。
 
 ```bash
 umask 077
@@ -224,3 +224,10 @@ tmux new-session -d -s beauty_views "bash ecc_sid/beauty_queue.sh '$run' '$qwen'
 ```
 
 调度器按可用显存从大到小选择卡，允许与已有进程共享。即使利用率达到 100%，只要启动前两次检查的空闲显存都达到预计峰值加 15 GiB，任务即可运行。云侧训练预算为 SBERT 36 GiB、Item ID 24 GiB，云侧评测为 SID 28 GiB、Item ID 14 GiB，端侧统一为 8 GiB。检查按准入时刻计算，其他进程后续显存增长可能改变余量。运行目录锁防止重复提交，卡锁防止同一组任务在同一卡上同时占用。每个模型训练后，等待该表示的另一侧完成再分别评测。完成后 `standalone.json` 汇总 18 组和配对差值区间。每组的 *_results.json 里 history、realtime、realtime2 分别对应 0、1、2 条新增行为。
+
+
+### 新实验的消歧位
+
+冻结选定的 RQ 权重后，在本次完整候选目录上编码。每个原始物品 ID 只能出现一次，按四个语义位分组。K5 取最大组大小，最小为 1。组内按原始 ID 升序从 0 编号。导出时核验完整 SID 唯一性和每位的取值范围。PAD 使用全部词表大小之和，在有效索引之外。
+
+导出目录中的 original_ids.json 与 sid_full.npy 按行对应，summary.json 保存 K5、各级大小、目录和检查点摘要。推荐实验将实际 sizes、k5 和版本摘要写入 config.json，云端与端侧共同读取一份 sid.npy。推理和续训沿用原目录中的词表和映射，不从新导出覆盖旧表。当前运行中使用的历史配置仍保留原第五位大小。

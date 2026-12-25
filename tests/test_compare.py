@@ -72,7 +72,10 @@ class FairComparison(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             Qwen3Config().save_pretrained(Path(d))
             sid = [[a, b, k, k, 0] for a in range(64) for b in range(4) for k in range(3)]
+            self.cfg["sizes"] = [64]*4 + [1]
             model = Generator(self.cfg, "edge", d, sid).eval()
+            self.assertEqual(model.pad, 257)
+            self.assertEqual(model.heads[-1].out_features, 1)
         h = torch.tensor([[0, 0, 2], [0, 4, 7]])
         t = self.cfg["transport"]
         with torch.no_grad():

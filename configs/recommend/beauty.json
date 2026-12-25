@@ -6,7 +6,6 @@
   "rq_epoch": 484,
   "rq_sha256": "ff287b90737cadce640169225314d0db733162a1f6937cb8c84546f29d2987fa",
   "qwen_sha256": "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b",
-  "sizes": [64, 64, 64, 64, 22],
   "history": 20, "realtime": 2, "seed": 37,
   "batch": 64, "eval_batch": 128, "beam": 20, "topk": 20,
   "warmup": 200, "clip": 1.0, "patience": 5,

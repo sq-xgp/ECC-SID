@@ -83,6 +83,8 @@ def report(run):
                 if name == "mrr10" and name not in summary[mode]:
                     continue
                 for group, mask in [("ambiguous", collision), ("unique", ~collision)]:
+                    if not mask.any():
+                        continue
                     assert abs(v[mask].mean() - summary[mode][group][name]) < 1e-10
                 assert abs(v.mean() - summary[mode][name]) < 1e-10
             assert summary[mode]["short"] == int((ids[:, -1] == 0).sum())

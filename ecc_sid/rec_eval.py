@@ -13,7 +13,14 @@ def load_model(run, kind, qwen, init=True):
     cfg = read_mapping(run / "config.json")
     if cfg.get("representation") == "item":
         return cfg, ItemModel(cfg, kind, qwen, pretrained=init).cuda()
-    if sha256(run / "sid.npy") != read_mapping(run / "sid.json")["sha256"]:
+    meta = read_mapping(run / "sid.json")
+    if "k5" in cfg:
+        from .sid_table import catalog_hash
+        if (cfg["k5"] != cfg["sizes"][-1] or meta["sha256"] != cfg["sid_sha256"] or
+                any(meta[k] != cfg[k] for k in ("sizes", "k5", "rq_sha256", "catalog_sha256")) or
+                catalog_hash(json.loads((run / "original_ids.json").read_text())) != cfg["catalog_sha256"]):
+            raise ValueError("frozen SID mapping changed")
+    if sha256(run / "sid.npy") != meta["sha256"]:
         raise ValueError("unexpected SID table")
     model = Generator(cfg, kind, qwen, np.load(run / "sid.npy"), pretrained=init).cuda()
     return cfg, model
@@ -27,6 +34,8 @@ def data(run, split, rt=False):
 
 def ranking(rank):
     out = {"samples": len(rank)}
+    if len(rank) == 0:
+        return out
     for k in (5, 10, 20):
         hit = (rank > 0) & (rank <= k)
         out[f"hr{k}"] = float(hit.mean())
@@ -82,7 +91,7 @@ def evaluate(model, cfg, dataset, run, name=None):
         if not is_item:
             coll = np.load(run / "multiplicity.npy")[target - 1] > 1
             metrics.update(ambiguous=ranking(rank[coll]), unique=ranking(rank[~coll]),
-                       ambiguous_fifth_acc=float(acc[coll, -1].mean()))
+                       ambiguous_fifth_acc=float(acc[coll, -1].mean()) if coll.any() else None)
         np.savez_compressed(run / f"{name}.npz", user=users.cpu().numpy(), target=target,
                             rank=rank, items=items)
     return metrics
