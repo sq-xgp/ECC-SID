@@ -147,36 +147,25 @@ def test_pair(run, qwen, kind):
     save_json(run / f"{kind}_results.json", result)
 
 
-def wait_for_free_card(run):
-    """Recheck after training. Keep parallel test workers on distinct idle cards."""
+def wait_for_free_card(run, kind):
+    """Recheck after training. Admit busy cards with enough memory."""
     import os
     import subprocess
     import time
 
     allowed = os.environ.get("CUDA_VISIBLE_DEVICES", "")
-    if not allowed.isdigit() or "representation" not in read_mapping(run / "config.json"):
+    if not allowed.isdigit():
         return None
-    peak = int(os.environ.get("ECC_SID_PEAK_MIB", "0"))
+    cfg = read_mapping(run / "config.json")
+    estimate = 8 if kind == "edge" else 14 if cfg.get("representation") == "item" else 28
+    peak = max(estimate * 1024, int(os.environ.get("ECC_SID_PEAK_MIB", "0")))
     while True:
-        if peak > 0:
-            free = int(subprocess.check_output(["nvidia-smi", "-i", allowed,
-                "--query-gpu=memory.free", "--format=csv,noheader,nounits"], text=True))
-            if free >= peak + 15 * 1024:
-                return allowed
-            print("Waiting for GPU memory", allowed, free, flush=True)
-            time.sleep(15)
-            continue
-        card = subprocess.check_output(["nvidia-smi", "-i", allowed,
-                "--query-gpu=memory.used,utilization.gpu", "--format=csv,noheader,nounits"],
-                text=True)
-        used, busy = map(int, card.strip().split(","))
-        if used < 64 and busy == 0:
-            pids = subprocess.check_output(["nvidia-smi", "-i", allowed,
-                    "--query-compute-apps=pid", "--format=csv,noheader"], text=True)
-            if not pids.strip():
-                return allowed
-        print("Waiting for idle GPU", allowed, flush=True)
-        time.sleep(30)
+        free = int(subprocess.check_output(["nvidia-smi", "-i", allowed,
+            "--query-gpu=memory.free", "--format=csv,noheader,nounits"], text=True))
+        if free >= peak + 15 * 1024:
+            return allowed
+        print("Waiting for GPU memory", allowed, free, flush=True)
+        time.sleep(15)
 
 
 if __name__ == "__main__":
@@ -186,7 +175,7 @@ if __name__ == "__main__":
     p.add_argument("--qwen", type=Path, required=True)
     p.add_argument("--kind", choices=["edge", "cloud"], required=True)
     args = p.parse_args()
-    wait_for_free_card(args.run)
+    wait_for_free_card(args.run, args.kind)
     torch.set_float32_matmul_precision("highest")
     only = read_mapping(args.run / "config.json").get("only_kind")
     if only and only != args.kind:

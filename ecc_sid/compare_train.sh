@@ -5,19 +5,10 @@ umask 077
 run=$1
 qwen=$2
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-read -ra gpu <<< "${GPUS:-0 1 2 3}"
-test "${#gpu[@]}" = 4
-for i in "${gpu[@]}"; do
-    if [ -n "$(nvidia-smi -i "$i" --query-compute-apps=pid --format=csv,noheader)" ]; then
-        echo "GPU $i already occupied"
-        exit 1
-    fi
-done
-worker() {
-    local variant=$1 kind=$2 gpu_id=$3 module=$4
-    CUDA_VISIBLE_DEVICES="$gpu_id" "${PYTHON_BIN:-python}" -u -m "ecc_sid.$module" "$run/$variant" \
-        --qwen "$qwen" --kind "$kind" > "$run/$variant/$kind.$module.log" 2>&1
-}
+exec 9>"$run/.queue"
+flock -n 9 || { echo "Queue already running"; exit 1; }
+py=${PYTHON_BIN:-python}
+source "$(dirname "$0")/gpu_dispatch.sh"
 for module in rec_train rec_eval; do
     jobs=()
     for variant in sid item; do
@@ -26,7 +17,11 @@ for module in rec_train rec_eval; do
                 echo "Reuse $variant $kind"
                 continue
             fi
-            worker "$variant" "$kind" "${gpu[${#jobs[@]}]}" "$module" &
+            if [[ "$module" = rec_eval && -s "$run/$variant/${kind}_results.json" ]]; then
+                echo "Already evaluated $variant $kind"
+                continue
+            fi
+            gpu_job "$module" "$run/$variant" "$kind" &
             jobs+=("$!")
         done
     done

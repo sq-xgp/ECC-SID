@@ -11,36 +11,7 @@ flock -n 9 || { echo "Queue already running"; exit 1; }
 for variant in item sid sbert; do test -f "$run/$variant/views.json"; done
 for side in cloud edge; do test -f "$run/sid/$side/done.json"; done
 
-gpu_job() (
-    local module=$1 dir=$2 side=$3 card free peak
-    shift 3
-    case "$module/$side/${dir##*/}" in
-        rec_train/cloud/sbert) peak=36 ;;
-        rec_train/cloud/item) peak=24 ;;
-        rec_eval/cloud/item) peak=14 ;;
-        rec_eval/cloud/*) peak=28 ;;
-        */edge/*) peak=8 ;;
-        *) exit 2 ;;
-    esac
-    export ECC_SID_PEAK_MIB=$((peak*1024))
-    while true; do
-        while read -r card free; do
-            (( free >= ECC_SID_PEAK_MIB + 15360 )) || continue
-            exec 8>"$run/.gpu.$card"
-            flock -n 8 || continue
-            free=$(nvidia-smi -i "$card" --query-gpu=memory.free --format=csv,noheader,nounits)
-            if (( free >= ECC_SID_PEAK_MIB + 15360 )); then
-                export CUDA_VISIBLE_DEVICES="$card"
-                echo "${module#rec_} GPU $card $(date -u) freeMiB=$free peakGiB=$peak reserveGiB=15"
-                "$py" -u -m "ecc_sid.$module" "$dir" --qwen "$qwen" --kind "$side" "$@" >>"$dir/$side.$module.log" 2>&1
-                exit
-            fi
-            flock -u 8
-        done < <(nvidia-smi --query-gpu=index,memory.free --format=csv,noheader,nounits | tr -d ',' | sort -k2,2nr -k1,1n)
-        echo "waiting for GPU memory $(date -u)"
-        sleep 15
-    done
-)
+source "$(dirname "$0")/gpu_dispatch.sh"
 worker() (
     local variant=$1 side=$2 dir="$run/$1"
     local -a args=()
