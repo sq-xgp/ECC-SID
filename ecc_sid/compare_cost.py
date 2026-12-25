@@ -2,6 +2,7 @@
 import time
 import numpy as np
 import torch
+from .rec_eval import precision
 from .compare_wire import layout, receive, send, standalone
 
 
@@ -64,13 +65,13 @@ def bench(cloud, edge, cfg, h, rt, packets, selections):
     for x, label in [(h, "history"), (rt, "realtime")]:
         stats[label] = dict(edge_flops=flops(edge, cfg, "independent"))
         for model in [edge, cloud]:
-            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=model.precision == "bf16"):
+            with precision(model):
                 stats[label][model.kind] = timing(lambda i: standalone(model, x[i:i+1], cfg))
     for mode, alpha in selections.items():
         wire = packets[mode][idx]
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=cloud.precision == "bf16"):
+        with precision(cloud):
             down = timing(lambda i: send(cloud, h[i:i+1], mode, cfg["transport"]))
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=edge.precision == "bf16"):
+        with precision(edge):
             rerank = timing(lambda i: receive(edge, rt[i:i+1], wire[i:i+1], mode, alpha, cfg))
         stats[mode] = dict(cloud=down, edge=rerank, edge_flops=flops(edge, cfg, mode))
     return stats

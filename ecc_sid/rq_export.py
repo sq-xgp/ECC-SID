@@ -49,7 +49,7 @@ def export(run, key, device, root=ROOT):
     np.save(out / "sid.npy", a.astype(dtype))
     with (out / "item_sid.csv").open("w", newline="", encoding="utf8") as f:
         writer = csv.writer(f)
-        writer.writerow(["item_id", "asin"] + [f"s{i+1}" for i in range(len(sizes))])
+        writer.writerow(["item_id", "news_id" if cfg["dataset"] == "mind_small" else "asin"] + [f"s{i+1}" for i in range(len(sizes))])
         for i, (asin, row) in enumerate(zip(names, a), 1):
             writer.writerow([i, asin, *row.tolist()])
     # Preserve the four semantic codes separately, including identical tuples.

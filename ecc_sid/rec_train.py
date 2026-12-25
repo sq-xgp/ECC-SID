@@ -55,7 +55,7 @@ def save(path, state, best=()):
         tmp.replace(link)
 
 
-def train_epoch(model, opt, cfg, train, lengths, epoch, step):
+def train_epoch(model, opt, scaler, cfg, train, lengths, epoch, step):
     model.train()
     h, y, _ = train
     schedule = batches(lengths, cfg["batch"], cfg["seed"] + epoch)
@@ -68,12 +68,25 @@ def train_epoch(model, opt, cfg, train, lengths, epoch, step):
         step += 1
         for g in opt.param_groups:
             g["lr"] = g["peak"] * min(1.0, step / cfg["warmup"])
-        opt.zero_grad(set_to_none=True)
-        with precision(model):
-            loss = model(h[ids, -width:], y[ids])[0].mean()
-        loss.backward()
-        norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg["clip"], error_if_nonfinite=True)
-        opt.step()
+        # Retry the same examples at a lower scale on FP16 gradient overflow.
+        for attempt in range(24):
+            opt.zero_grad(set_to_none=True)
+            with precision(model):
+                loss = model(h[ids, -width:], y[ids])[0].mean()
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
+            norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg["clip"],
+                                                  error_if_nonfinite=not scaler.is_enabled())
+            if scaler.is_enabled() and not torch.isfinite(loss):
+                raise FloatingPointError(f"nonfinite forward at {epoch=} {step=}")
+            scale = scaler.get_scale()
+            scaler.step(opt)
+            scaler.update()
+            if scaler.get_scale() >= scale:
+                break
+            print("retry", epoch, step, scaler.get_scale(), flush=True)
+        else:
+            raise FloatingPointError("repeated gradient overflow")
         total += loss.detach() * len(idx)
         if j in (1, 50, len(schedule)) or j % 250 == 0:
             print(epoch, j, len(schedule), "mean loss", round(total.item()/(b+len(idx)), 6),
@@ -95,6 +108,7 @@ def main(run, qwen, kind, resume):
     out = run / kind
     out.mkdir(exist_ok=bool(resume))
     opt = optimizer(model, cfg)
+    scaler = torch.amp.GradScaler("cuda", enabled=model.precision == "fp16", init_scale=128.)
     epoch = step = stale = 0
     best = {}
     pending = False
@@ -104,6 +118,8 @@ def main(run, qwen, kind, resume):
             raise ValueError("configuration mismatch")
         model.load_state_dict(state["model"])
         opt.load_state_dict(state["optimizer"])
+        if scaler.is_enabled():
+            scaler.load_state_dict(state["scaler"])
         torch.set_rng_state(state["cpu_rng"])
         torch.cuda.set_rng_state(state["gpu_rng"])
         epoch, step, stale, best = (state[k] for k in ("epoch", "step", "stale", "best"))
@@ -114,11 +130,11 @@ def main(run, qwen, kind, resume):
         started = time.monotonic()
         if not pending:
             epoch += 1
-            step, train_loss = train_epoch(model, opt, cfg, train, lengths, epoch, step)
+            step, train_loss = train_epoch(model, opt, scaler, cfg, train, lengths, epoch, step)
         state = dict(epoch=epoch, step=step, config=cfg, kind=kind, train_loss=train_loss,
                      best=best, stale=stale, cpu_rng=torch.get_rng_state(),
                      gpu_rng=torch.cuda.get_rng_state(), model=model.state_dict(),
-                     optimizer=opt.state_dict())
+                     optimizer=opt.state_dict(), scaler=scaler.state_dict())
         if not pending:
             save(out / "pre_validation.pt", state)
         pending = False

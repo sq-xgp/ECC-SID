@@ -43,9 +43,10 @@ def clean(ids, hist):
 
 
 def precision(model):
-    if model.precision not in ("bf16", "fp32"):
-        raise ValueError("expected bf16 or fp32")
-    return torch.autocast("cuda", dtype=torch.bfloat16, enabled=model.precision == "bf16")
+    if model.precision not in ("bf16", "fp16", "fp32"):
+        raise ValueError("expected bf16, fp16 or fp32")
+    dtype = torch.float16 if model.precision == "fp16" else torch.bfloat16
+    return torch.autocast("cuda", dtype=dtype, enabled=model.precision != "fp32")
 
 
 @torch.inference_mode()
@@ -134,7 +135,10 @@ if __name__ == "__main__":
     args = p.parse_args()
     wait_for_free_card(args.run)
     torch.set_float32_matmul_precision("highest")
-    for role in ("edge", "cloud"):
+    only = read_mapping(args.run / "config.json").get("only_kind")
+    if only and only != args.kind:
+        raise ValueError("wrong role for this single-model run")
+    for role in ([only] if only else ["edge", "cloud"]):
         if not (args.run / role / "done.json").exists():
-            raise RuntimeError("both models must finish before testing")
+            raise RuntimeError("all requested models must finish before testing")
     test_pair(args.run, args.qwen, args.kind)

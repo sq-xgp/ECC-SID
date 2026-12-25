@@ -1,4 +1,4 @@
-"""Train and audit the Beauty RQ-VAE. No interaction targets are fitted here."""
+"""Train and audit a content RQ-VAE. No interaction targets are fitted here."""
 import argparse
 from importlib.metadata import version
 import json

@@ -29,6 +29,13 @@ def make_trie(sid, sizes):
     return children
 
 
+def fp16_mlp(module, x):
+    # Pretrained Qwen can exceed FP16 range in the gated product / down projection.
+    gate, up = module.gate_proj(x), module.up_proj(x)
+    with torch.autocast("cuda", enabled=False):
+        return module.down_proj(module.act_fn(gate.float()) * up.float())
+
+
 class Backbone(nn.Module):
     def __init__(self, cfg, kind, qwen, pretrained=True):
         super().__init__()
@@ -44,6 +51,10 @@ class Backbone(nn.Module):
         c._attn_implementation = "sdpa"
         self.core = Qwen3Model(c)
         self.core.embed_tokens = None
+        if self.precision == "fp16":
+            from types import MethodType
+            for layer in self.core.layers:
+                layer.mlp.forward = MethodType(fp16_mlp, layer.mlp)
         if kind == "cloud" and pretrained:
             file = Path(qwen) / "model.safetensors"
             if sha256(file) != cfg["qwen_sha256"]:

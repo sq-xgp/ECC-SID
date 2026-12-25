@@ -171,3 +171,46 @@ python -m ecc_sid.rq_export "$run" --key all --device cpu
 可将设备改为 cuda，建议训练与导出使用相同设备。对其他提供 last_hidden_state 的本地 Hugging Face 编码器，修改 text_encoder 中的模型来源、版本、model.safetensors 校验值、文本字段、截断长度和向量维度。支持 masked_mean_l2_sqrt_dim、cls_l2_sqrt_dim、last_l2_sqrt_dim 三种池化方式。若编码器另有投影层或专用提示，需显式适配。旧版 bert 配置和 --bert 参数仍可使用。
 
 导出程序检查权重、输入顺序和目录统计。export_recon/sid.npy 的第 i 行对应 item_id=i+1，内容为四位原始语义码，item_sid.csv 同时提供 ASIN。另有 export_loss 和 export_collision。只有最大冲突组不超过 22 时才单独写出 sid_d22.npy，保留四位原件。替换内容编码器会改变 SID 含义，请勿直接代入其他码本训练的推荐模型。
+
+## 单侧训练和计算精度
+
+两个模型分别读取 `cloud.precision` 与 `edge.precision`，可选 `fp32`、`bf16`、`fp16`。
+FP16 使用 autocast、动态梯度缩放、FP32 主权重和 AdamW 状态。Qwen 的门控激活、乘积与下投影保持 FP32，避免预训练激活溢出。发生梯度溢出时，降低缩放并重试原批次。FP32 基线关闭 TF32。
+`rec_variant` 在新目录复用同一个已完成实验的样本，单独选择训练角色，测试时仅等待该角色完成。SID 还会核验 RQ 导出的物品顺序、文件摘要和消歧位。示例使用 Beauty R=1 的样本。
+
+```bash
+base=runs/beauty/fp32_rt1_s37
+rq=runs/beauty/rqvae_sbert_mpnet_k64_s37_b2048
+out=runs/beauty/variants
+python -m ecc_sid.rec_variant "$base/sid" "$out/sid" --kind edge --precision fp32 --rq "$rq"
+python -m ecc_sid.rec_variant "$base/item" "$out/item" --kind cloud --precision fp16
+# QWEN 指向本地 Qwen3-0.6B 目录
+for step in rec_train rec_eval; do
+  python -m ecc_sid.$step "$out/sid" --kind edge --qwen "$QWEN"
+  python -m ecc_sid.$step "$out/item" --kind cloud --qwen "$QWEN"
+done
+```
+
+## MIND-small 端侧序列推荐
+
+按 [MIND 官方研究许可](https://msnews.github.io/#getting-start) 获取数据，原始目录包含 train 和 dev，每个目录中需有 behaviors.tsv 和 news.tsv。数据保留在私有目录。引用 Wu 等人的 [MIND 论文](https://aclanthology.org/2020.acl-main.331/)。
+本任务将两个文件的用户按匿名 ID 合并，每人只读取一次一致的历史快照，追加按时间排序的正点击。时间相同时保留文件、行与曝光列表顺序，无法还原同次曝光内的真实先后。保留重复点击。未点击曝光不进入序列。使用筛选后所有被点击新闻形成全库，指标不能直接与官方曝光排序榜单比较。
+
+`configs/preprocess/mind_small.json` 控制最短序列 10、历史上限 50、实时长度 5。每人末 6 条中的首条作验证，末条作测试目标。H 输入只含训练历史，RT 输入再追加验证和前 4 条测试，左填充或截为最近 50 条。按模型输入过滤已见物品且不补位，重复目标可能无法命中。前缀逐条生成训练样本。训练段出现的物品按种子 37 留出 10% 做 RQ 验证。新闻文本使用标题、两级类别和摘要。四位 64 路语义码后按新闻 ID 排序追加消歧位，词表为 22 和最大碰撞组大小中的较大值。
+
+```bash
+umask 077
+out=runs/mind_small/sbert_rt5_s37
+python -m ecc_sid.mind "$out" --raw "$MIND_RAW"
+# MPNET 指向与 beauty_sbert.json 匹配的本地模型，--gpus 仅用于冻结文本编码
+python -m ecc_sid.rq_embed "$out/rq" --model-dir "$MPNET" --gpus 1
+python -m ecc_sid.rq_train "$out/rq"
+python -m ecc_sid.rq_export "$out/rq" --key recon
+for role in sid item; do
+  python -m ecc_sid.mind "$out" --role "$role"
+  python -m ecc_sid.rec_train "$out/$role" --kind edge --qwen "$QWEN"
+  python -m ecc_sid.rec_eval "$out/$role" --kind edge --qwen "$QWEN"
+done
+```
+
+端侧只读取 Qwen 架构配置，从头初始化。Item ID 分支仅复制相同的样本，使用可训练的共享输入输出向量。数据统计、RQ 和端侧指标依次保存在 samples/manifest.json、rq/report.json 及各分支的 edge_results.json。

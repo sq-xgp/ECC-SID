@@ -1,0 +1,9 @@
+{
+  "name": "Microsoft MIND-small",
+  "files": {
+    "train_news": "train/news.tsv",
+    "train_behaviors": "train/behaviors.tsv",
+    "dev_news": "dev/news.tsv",
+    "dev_behaviors": "dev/behaviors.tsv"
+  }
+}

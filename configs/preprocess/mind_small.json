@@ -1,0 +1,8 @@
+{
+  "minimum": 10,
+  "history": 50,
+  "realtime": 5,
+  "rq_template": "configs/rqvae/beauty_sbert.json",
+  "rec_template": "configs/recommend/beauty_compare.json",
+  "edge_precision": "fp32"
+}
