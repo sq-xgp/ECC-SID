@@ -13,7 +13,7 @@ done
 for stage in validate test bench; do
     # Only one GPU, shared serially by both variants for matched measurements.
     while true; do
-        gpu=$(nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv,noheader,nounits | awk -F, '$2+0<64 && $3+0==0 {print $1; exit}')
+        gpu=$(nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv,noheader,nounits | awk -F, '!picked && $2+0<64 && $3+0==0 {print $1; picked=1}')
         if [[ -n "$gpu" ]] && [[ -z "$(nvidia-smi -i "$gpu" --query-compute-apps=pid --format=csv,noheader)" ]]; then break; fi
         sleep 30
     done
