@@ -223,4 +223,4 @@ python -m ecc_sid.beauty_views "$run" --rq runs/beauty/rqvae_sbert_mpnet_k64_s37
 tmux new-session -d -s beauty_views "bash ecc_sid/beauty_queue.sh '$run' '$qwen' >> '$run/queue.log' 2>&1"
 ```
 
-排队程序只选无其他计算进程的空闲 GPU，分别运行两侧的 Item ID、SBERT SID 补训和三套模型的测试。完成后 `standalone.json` 汇总 18 组和配对差值区间。每组的 *_results.json 里 history、realtime、realtime2 分别对应 0、1、2 条新增行为。
+调度器按可用显存从大到小选择卡，允许与已有进程共享。即使利用率达到 100%，只要启动前两次检查的空闲显存都达到预计峰值加 15 GiB，任务即可运行。云侧训练预算为 SBERT 36 GiB、Item ID 24 GiB，云侧评测为 SID 28 GiB、Item ID 14 GiB，端侧统一为 8 GiB。检查按准入时刻计算，其他进程后续显存增长可能改变余量。运行目录锁防止重复提交，卡锁防止同一组任务在同一卡上同时占用。每个模型训练后，等待该表示的另一侧完成再分别评测。完成后 `standalone.json` 汇总 18 组和配对差值区间。每组的 *_results.json 里 history、realtime、realtime2 分别对应 0、1、2 条新增行为。

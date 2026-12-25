@@ -147,7 +147,16 @@ def wait_for_free_card(run):
     allowed = os.environ.get("CUDA_VISIBLE_DEVICES", "")
     if not allowed.isdigit() or "representation" not in read_mapping(run / "config.json"):
         return None
+    peak = int(os.environ.get("ECC_SID_PEAK_MIB", "0"))
     while True:
+        if peak > 0:
+            free = int(subprocess.check_output(["nvidia-smi", "-i", allowed,
+                "--query-gpu=memory.free", "--format=csv,noheader,nounits"], text=True))
+            if free >= peak + 15 * 1024:
+                return allowed
+            print("Waiting for GPU memory", allowed, free, flush=True)
+            time.sleep(15)
+            continue
         card = subprocess.check_output(["nvidia-smi", "-i", allowed,
                 "--query-gpu=memory.used,utilization.gpu", "--format=csv,noheader,nounits"],
                 text=True)
