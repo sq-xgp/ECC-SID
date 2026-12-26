@@ -37,7 +37,7 @@ def datasets(run, split):
 
 def coverage(run, keys, target, mode):
     if mode == "prefix20":
-        paths = np.load(run / "sid.npy")
+        paths = np.load(run / "sid.npy").astype(np.int64)
         prefixes = paths[:, 0] * 64 + paths[:, 1]
         goal = prefixes[target - 1]
         sizes = np.bincount(prefixes, minlength=4096)
@@ -53,11 +53,12 @@ def coverage(run, keys, target, mode):
                 candidates_median=float(np.median(counts)), candidates_p95=float(np.percentile(counts, 95)))
 
 
-def evaluate_wire(run, cloud, edge, cfg, inputs, mode, grid, split):
+def evaluate_wire(run, cloud, edge, cfg, inputs, mode, grid, split, *, pkt=None, dest=None):
     h, rt, y, u = inputs
     batch, t = cfg["eval_batch"], cfg["transport"]
-    with precision(cloud):
-        pkt = torch.cat([send(cloud, x, mode, t) for x in h.split(batch)])
+    if pkt is None:
+        with precision(cloud):
+            pkt = torch.cat([send(cloud, x, mode, t) for x in h.split(batch)])
     assert pkt.shape == (len(h), t["budget_bytes"]) and pkt.dtype == torch.uint8
     keys = unpack(pkt, mode, t)[0].cpu().numpy()
     assert (np.diff(np.sort(keys, axis=1), axis=1) > 0).all()
@@ -76,7 +77,7 @@ def evaluate_wire(run, cloud, edge, cfg, inputs, mode, grid, split):
                           short=int((items[:, -1] == 0).sum()))
             variants.append(record)
             if split == "test":
-                np.savez_compressed(run / f"{mode}.npz", user=u.cpu().numpy(), target=ids,
+                np.savez_compressed((dest or run) / f"{mode}.npz", user=u.cpu().numpy(), target=ids,
                                     packet=pkt.cpu().numpy(), items=items, rank=rank)
             print(split, mode, alpha, record["ndcg5"], record["coverage"], flush=True)
     return variants, pkt

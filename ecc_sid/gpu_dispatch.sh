@@ -8,7 +8,7 @@ gpu_job() (
         rec_eval/cloud/item) peak=14 ;;
         rec_eval/cloud/*) peak=28 ;;
         */edge/*) peak=8 ;;
-        compare_run/*) peak=36 ;;
+        compare_run/*|beauty_joint/*) peak=36 ;;
         *) exit 2 ;;
     esac
     if [[ -s "$dir/../frozen.json" && "$side" == cloud ]]; then
@@ -32,7 +32,9 @@ gpu_job() (
             if (( free >= ECC_SID_PEAK_MIB + 15360 )); then
                 export CUDA_VISIBLE_DEVICES="$card"
                 echo "${module#rec_} GPU $card $(date -u) freeMiB=$free peakGiB=$peak reserveGiB=15"
-                if [[ "$module" == compare_run ]]; then
+                if [[ "$module" == beauty_joint ]]; then
+                    "$py" -u -m ecc_sid.beauty_joint "$dir" --qwen "$qwen" --stage "$side" "$@"
+                elif [[ "$module" == compare_run ]]; then
                     "$py" -u -m ecc_sid.compare_run "$dir" --qwen "$qwen" --stage "$side"
                 else
                     "$py" -u -m "ecc_sid.$module" "$dir" --qwen "$qwen" --kind "$side" "$@" >>"$dir/$side.$module.log" 2>&1

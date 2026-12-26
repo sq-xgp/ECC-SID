@@ -89,3 +89,40 @@ class FairComparison(unittest.TestCase):
                 if alpha == 0.:
                     # Same model, same history, same first two beams.
                     self.assertTrue(torch.equal(keep, clean(model.beam(h, 20), h)))
+
+    def test_scored_twenty(self):
+        import torch
+        from ecc_sid.compare_wire import pack, unpack
+        from ecc_sid.compare_report import decode
+        import numpy as np
+        t = self.cfg["transport"]
+        keys = torch.arange(12100, 12080, -1)[None]
+        scores = torch.linspace(0, -14, 20)[None]
+        with self.assertRaises(ValueError):
+            pack(keys, scores, "scored20", t)
+        t.update(item_scored=20, budget_bytes=50)
+        packet = pack(keys, scores, "scored20", t)
+        self.assertEqual(packet.shape, (1, 50))
+        np.testing.assert_array_equal(keys.numpy(), decode("scored20", packet.numpy()))
+        _, restored = unpack(packet, "scored20", t)
+        self.assertLessEqual((restored-scores.clip(min=-12)).abs().max().item(), 6/63+1e-6)
+
+    def test_byte_prefix_and_request_weight(self):
+        import numpy as np
+        from ecc_sid.compare_run import coverage
+        from ecc_sid.compare_wire import fusion_weight
+        import torch
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp)
+            np.save(p / "sid.npy", np.array([[0, 0], [63, 63], [63, 63]], dtype=np.uint8))
+            stats = coverage(p, np.array([[4095]]), np.array([2]), "prefix20")
+            self.assertEqual(stats["covered"], 1)
+            self.assertEqual(stats["candidates_mean"], 2.)
+        w = torch.tensor([.25,.75], requires_grad=True)
+        prior = torch.ones(2,20)
+        weights = fusion_weight(lambda h,k,p: w, prior, prior, prior)
+        self.assertEqual(tuple(weights.shape), (2, 1))
+        (weights * prior).sum().backward()
+        torch.testing.assert_close(w.grad, torch.tensor([20.,20.]))
+        with self.assertRaises(ValueError):
+            fusion_weight(lambda h,k,p: w*2, prior, prior, prior)

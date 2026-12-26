@@ -11,6 +11,8 @@ MODES = {"sid": ("prefix20",), "item": ("scored18", "ordered25")}
 def layout(mode, t):
     if mode == "prefix20":
         return t["prefix_count"], 12, t["score_bits"]
+    if mode == "scored20":
+        return 20, 14, t["score_bits"]
     if mode == "scored18":
         return t["item_scored"], 14, t["score_bits"]
     if mode == "ordered25":
@@ -123,8 +125,21 @@ def continue_sid(model, hist, keys, prior, alpha):
     raise ValueError("empty SID suffix")
 
 
+def fusion_weight(policy, hist, keys, prior):
+    """A future callable can return one differentiable weight per request, without labels."""
+    if not callable(policy):
+        return policy
+    weight = policy(hist, keys, prior)
+    if not isinstance(weight, torch.Tensor) or weight.shape not in ((len(hist),), (len(hist), 1)):
+        raise ValueError("expected one weight per request")
+    if not ((weight >= 0) & (weight <= 1)).all():
+        raise ValueError("invalid cloud weight")
+    return weight.to(prior).reshape(-1, 1)
+
+
 def receive(model, hist, packet, mode, alpha, cfg):
     keys, prior = unpack(packet, mode, cfg["transport"])
+    alpha = fusion_weight(alpha, hist, keys, prior)
     if mode == "prefix20":
         ids = continue_sid(model, hist, keys, prior, alpha)
     else:
