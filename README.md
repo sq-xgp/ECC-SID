@@ -231,3 +231,17 @@ tmux new-session -d -s beauty_views "bash ecc_sid/beauty_queue.sh '$run' '$qwen'
 冻结选定的 RQ 权重后，在本次完整候选目录上编码。每个原始物品 ID 只能出现一次，按四个语义位分组。K5 取最大组大小，最小为 1。组内按原始 ID 升序从 0 编号。导出时核验完整 SID 唯一性和每位的取值范围。PAD 使用全部词表大小之和，在有效索引之外。
 
 导出目录中的 original_ids.json 与 sid_full.npy 按行对应，summary.json 保存 K5、各级大小、目录和检查点摘要。推荐实验将实际 sizes、k5 和版本摘要写入 config.json，云端与端侧共同读取一份 sid.npy。推理和续训沿用原目录中的词表和映射，不从新导出覆盖旧表。当前运行中使用的历史配置仍保留原第五位大小。
+
+### MIND-small 固定留六复测与云侧补训
+
+已训练一侧的实验补齐另一侧时，复用其完整词表（包括未使用的消歧位类别）、目录顺序和映射。只有全新实验才按最大碰撞组配置 K5。复测读取原端侧验证 NDCG@5 最优权重。RT1 至 RT4 从验证行为开始，依次追加测试集最前面的行为，保留最近 50 条，预测末条。未使用的中间事件也不参加过滤。RT0 和 RT5 沿用原结果。
+
+```bash
+src=runs/mind_small/sbert_rt5_s37
+out=runs/mind_small/leave6_views_s37
+# 仅在新目录准备一次。qwen 指向离线权重目录
+python -m ecc_sid.mind_views "$out" --source "$src" --qwen "$qwen"
+tmux new-session -d -s mind_views "bash ecc_sid/mind_queue.sh '$out' '$qwen' >>'$out/schedule.log' 2>&1"
+```
+
+两套云侧模型复用原训练和验证样本，沿用 Beauty 的 Qwen3 主干配置和学习率。训练结束自动用各自最佳权重评测纯历史和 RT5。按显存安排两个训练任务和八个互相独立的复测任务，保持 15 GiB 启动余量。端侧每个结果写入各自的 result.json，写入前复核用户、目标、去重、可见历史过滤和逐项指标。

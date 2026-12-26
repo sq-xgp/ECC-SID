@@ -1,4 +1,4 @@
-# Shared by the Beauty queues. The child inherits the reservation until exit.
+# Shared by the experiment queues. The child inherits the reservation until exit.
 gpu_job() (
     local module=$1 dir=$2 side=$3 card free peak
     shift 3
@@ -11,6 +11,14 @@ gpu_job() (
         compare_run/*) peak=36 ;;
         *) exit 2 ;;
     esac
+    if [[ -s "$dir/../frozen.json" && "$side" == cloud ]]; then
+        case "$module/${dir##*/}" in
+            rec_train/sid) peak=60 ;;
+            rec_train/item) peak=32 ;;
+            rec_eval/sid) peak=40 ;;
+            rec_eval/item) peak=22 ;;
+        esac
+    fi
     export ECC_SID_PEAK_MIB=$((peak*1024))
     local locks="$HOME/.cache/ecc-sid/gpu"
     mkdir -p "$locks"
