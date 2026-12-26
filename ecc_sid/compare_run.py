@@ -35,12 +35,12 @@ def datasets(run, split):
     return h, rt, y, u
 
 
-def coverage(run, keys, target, mode):
+def coverage(run, keys, target, mode, depth=2):
     if mode == "prefix20":
         paths = np.load(run / "sid.npy").astype(np.int64)
-        prefixes = paths[:, 0] * 64 + paths[:, 1]
+        prefixes = paths[:, :depth] @ (64 ** np.arange(depth-1, -1, -1))
         goal = prefixes[target - 1]
-        sizes = np.bincount(prefixes, minlength=4096)
+        sizes = np.bincount(prefixes, minlength=64**depth)
         counts = sizes[keys].sum(1)
         total_items = int(sizes[np.unique(keys)].sum())
     else:
@@ -63,7 +63,7 @@ def evaluate_wire(run, cloud, edge, cfg, inputs, mode, grid, split, *, pkt=None,
     keys = unpack(pkt, mode, t)[0].cpu().numpy()
     assert (np.diff(np.sort(keys, axis=1), axis=1) > 0).all()
     ids = y.cpu().numpy()
-    stats = coverage(run, keys, ids, mode)
+    stats = coverage(run, keys, ids, mode, t.get("prefix_depth", 2))
     variants = []
     with precision(edge):
         for alpha in grid:

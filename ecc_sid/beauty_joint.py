@@ -89,7 +89,9 @@ def run_stage(base, out, stage, variant, qwen):
     src = base / variant
     mode, cfg = MODES[variant], config(src)
     cloud, edge = (restore(src, qwen, k) for k in ("cloud", "edge"))
-    alpha = read_mapping(out / "inputs.json")["fusion"]["cloud_alpha"][variant]
+    info = read_mapping(out / "inputs.json")
+    alpha = info["fusion"]["cloud_alpha"][variant]
+    cfg["transport"] = info["transport"][variant]
     a, views = test_views(src)
     if stage == "test":
         packet = None
@@ -103,6 +105,8 @@ def run_stage(base, out, stage, variant, qwen):
     idx = np.random.default_rng(cfg["seed"]).permutation(len(a["u"]))[:200]
     h, = device([a["h"][idx]])
     t = cfg["transport"]
+    if "prefix_depth" in t:
+        publish(out/"cloud_costs.json", {str(d):flops(cloud,cfg,mode,d) for d in (1,2,3)})
     with precision(cloud):
         down = timing(lambda i: send(cloud, h[i:i+1], mode, t))
     for i, hist in views.items():
@@ -114,6 +118,7 @@ def run_stage(base, out, stage, variant, qwen):
         publish(d / "resources.json", dict(gpu=os.environ["CUDA_VISIBLE_DEVICES"],
                 device=torch.cuda.get_device_name(), batch=1, edge=resources(edge),
                 cloud=resources(cloud), edge_flops=flops(edge, cfg, mode),
+                cloud_flops=flops(cloud, cfg, mode, t.get("prefix_depth", 2)),
                 edge_time=cost, cloud_time=down))
 
 

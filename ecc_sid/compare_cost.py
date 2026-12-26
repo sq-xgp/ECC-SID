@@ -16,15 +16,15 @@ def resources(model):
                 lookup_bytes=sum(p.numel()*p.element_size() for p in lookup))
 
 
-def flops(model, cfg, mode):
+def flops(model, cfg, mode, digits=None):
     """Dense projections, FFN, attention QK and AV, and output logits, FMA = 2."""
     c = model.core.config
     d, q, kv = c.hidden_size, c.num_attention_heads*c.head_dim, c.num_key_value_heads*c.head_dim
     if cfg["representation"] == "sid":
-        sizes = cfg["sizes"]
-        history = cfg["history"] * len(sizes)
+        sizes = cfg["sizes"] if digits is None else cfg["sizes"][:digits]
+        history = cfg["history"] * len(cfg["sizes"])
         k = cfg["beam"]
-        # Prefill plus four batches of 20 states (including the two received digits).
+        # Full history plus one batch of beam states per additional predicted digit.
         calls = [(history, history)] + [(k, history + j*k) for j in range(1, len(sizes))]
         head_macs = d * (sizes[0] + k*sum(sizes[1:]))
     else:

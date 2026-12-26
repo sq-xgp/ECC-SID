@@ -126,3 +126,33 @@ class FairComparison(unittest.TestCase):
         torch.testing.assert_close(w.grad, torch.tensor([20.,20.]))
         with self.assertRaises(ValueError):
             fusion_weight(lambda h,k,p: w*2, prior, prior, prior)
+
+    def test_semantic_depths(self):
+        import numpy as np
+        import torch
+        from transformers import Qwen3Config
+        from ecc_sid.rec_model import Generator
+        from ecc_sid.compare_wire import send,receive
+        from ecc_sid.compare_report import decode
+        from ecc_sid.rec_eval import clean
+        from ecc_sid.beauty_depth import losses
+        paths = [[a,b,c,d,0] for a in range(64) for b in range(3)
+                 for c in range(4) for d in range(2)]
+        self.cfg["sizes"]=[64]*4+[1]
+        with tempfile.TemporaryDirectory() as temp:
+            Qwen3Config().save_pretrained(Path(temp))
+            model=Generator(self.cfg,"edge",temp,paths).eval()
+        h=torch.tensor([[0,0,2],[0,2,3]])
+        with torch.inference_mode():
+            expected=clean(model.beam(h,20),h)
+            for depth in (1,3):
+                t=self.cfg["transport"]
+                t.update(prefix_depth=depth,budget_bytes=15*(1+depth))
+                packet=send(model,h,"prefix20",t)
+                keys=decode("prefix20",packet.numpy(),depth)
+                self.assertEqual(keys.shape,(2,20))
+                actual=receive(model,h,packet,"prefix20",0.,self.cfg)
+                self.assertTrue(torch.equal(expected,actual))
+        loss=losses(np.array([1,4,5,12,0]),np.array([10,0,13,2,0]),
+                    np.array([1,0,1,1,0],dtype=bool))
+        self.assertEqual([loss[k] for k in ("lost10","missing_prefix10","gained10")],[2,1,1])

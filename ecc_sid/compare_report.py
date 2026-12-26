@@ -9,10 +9,11 @@ from .rec_report import compare, validation_trace, values
 from .preprocess import save_json, sha256
 
 
-def decode(mode, packets):
+def decode(mode, packets, depth=2):
     # Independent NumPy decoder for the fixed Beauty deployment.
-    n, k, s = {"scored20": (20, 14, 6), "prefix20": (20, 12, 6), "scored18": (18, 14, 6), "ordered25": (25, 14, 0)}[mode]
-    assert packets.dtype == np.uint8 and packets.shape[1] == (50 if mode == "scored20" else 45)
+    n, k, s = {"scored20": (20, 14, 6), "prefix20": (20, 6*depth, 6), "scored18": (18, 14, 6), "ordered25": (25, 14, 0)}[mode]
+    expected = 15*(depth+1) if mode == "prefix20" else (50 if mode == "scored20" else 45)
+    assert packets.dtype == np.uint8 and packets.shape[1] == expected
     bits = np.unpackbits(packets, axis=1, bitorder="little")
     m = n*(k+s)
     assert not bits[:, m:].any()

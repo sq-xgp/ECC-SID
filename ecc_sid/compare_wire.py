@@ -10,7 +10,10 @@ MODES = {"sid": ("prefix20",), "item": ("scored18", "ordered25")}
 
 def layout(mode, t):
     if mode == "prefix20":
-        return t["prefix_count"], 12, t["score_bits"]
+        depth = t.get("prefix_depth", 2)
+        if depth not in (1, 2, 3):
+            raise ValueError("expected 1 to 3 cloud digits")
+        return t["prefix_count"], 6*depth, t["score_bits"]
     if mode == "scored20":
         return 20, 14, t["score_bits"]
     if mode == "scored18":
@@ -93,28 +96,34 @@ def send(model, history, mode, t):
         keys, scores = top(model.score(history), k)
     else:
         beam = BeamCache(model, history, k)
-        first, child = beam.logits(0)
-        a, first_score = top(first[:, 0], k)
-        beam.advance(0, torch.zeros_like(a), a, child[:, 0].gather(1, a))
-        second, _ = beam.logits(1)
-        ix, scores = top((second + first_score[..., None]).flatten(1), k)
-        keys = a.gather(1, ix // 64) * 64 + ix % 64
+        depth = t.get("prefix_depth", 2)
+        keys = beam.nodes
+        scores = torch.zeros_like(keys, dtype=torch.float32)
+        for d in range(depth):
+            lp, child = beam.logits(d)
+            ix, scores = top((scores[..., None]+lp).flatten(1), k)
+            parent, digit = ix // 64, ix % 64
+            keys = keys.gather(1, parent)*64 + digit
+            if d+1 < depth:
+                beam.advance(d, parent, digit, child.flatten(1).gather(1, ix))
     return pack(keys, scores, mode, t)
 
 
-def continue_sid(model, hist, keys, prior, alpha):
+def continue_sid(model, hist, keys, prior, alpha, depth=2):
     k = keys.size(1)
     beam = BeamCache(model, hist, k)
-    a, b = keys // 64, keys % 64
-    first, child = beam.logits(0)
-    lp = first[:, 0].gather(1, a)
-    beam.advance(0, torch.zeros_like(a), a, child[:, 0].gather(1, a))
-    second, child = beam.logits(1)
-    lp = lp + second.gather(2, b[..., None]).squeeze(2)
-    identity = torch.arange(k, device=keys.device)[None].expand_as(b)
-    beam.advance(1, identity, b, child.gather(2, b[..., None]).squeeze(2))
+    identity = torch.arange(k, device=keys.device)[None].expand_as(keys)
+    lp = torch.zeros_like(prior)
+    # Teacher-force exactly the received prefixes and score every digit on the edge.
+    for d in range(depth):
+        digit = (keys >> (6*(depth-1-d))) & 63
+        parent = identity if d else torch.zeros_like(keys)
+        probs, child = beam.logits(d)
+        ix = parent*64 + digit
+        lp = lp + probs.flatten(1).gather(1, ix)
+        beam.advance(d, parent, digit, child.flatten(1).gather(1, ix))
     score = (1-alpha)*lp + alpha*prior
-    for d in range(2, len(model.sizes)):
+    for d in range(depth, len(model.sizes)):
         digit_logp, child = beam.logits(d)
         ix, score = top((digit_logp + score[..., None]).flatten(1), k)
         node = child.flatten(1).gather(1, ix)
@@ -141,7 +150,7 @@ def receive(model, hist, packet, mode, alpha, cfg):
     keys, prior = unpack(packet, mode, cfg["transport"])
     alpha = fusion_weight(alpha, hist, keys, prior)
     if mode == "prefix20":
-        ids = continue_sid(model, hist, keys, prior, alpha)
+        ids = continue_sid(model, hist, keys, prior, alpha, cfg["transport"].get("prefix_depth", 2))
     else:
         z = model.last(hist)
         item_ids = keys + 1
